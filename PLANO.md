@@ -24,6 +24,10 @@ sobre libusb para desenvolvimento e pareamento inicial.
     `XInputd*` do `xam.xex` (com retomada/encadeamento automático sobre o
     `guia360.xex`) e suporte ao botão **Home/Guide** via `DrvSetSysReqCallback`
     (toque curto abre o Guide; segurar por 2 s abre a tela de desligar);
+  - notificações nativas (`XNotifyQueueUI`, ordinal `656`) disparadas via
+    `XamTaskSchedule` (ordinal `431`) ao conectar e desconectar cada controle,
+    exibindo Bluetooth, modo de operação (`DS4`) e jogador atribuído (`Jogador N`,
+    com quadrante aceso);
   - thread do plugin em **CPU 5** com `THREAD_PRIORITY_HIGHEST`, corrigindo a
     inanição na CPU 2 que impedia os botões de responder dentro do Guide e da
     tela de desligar.
@@ -54,15 +58,16 @@ Controle BT ─► dongle USB ─► transporte USB ─► HCI ─► L2CAP ─�
     `CREATE_SUSPENDED = 0x4` do `winbase.h` não vale em `ExCreateThread`),
     ajusta `XSetThreadProcessor(h, 5)` + `SetThreadPriority(h, THREAD_PRIORITY_HIGHEST)`,
     monta os links simbólicos (`\System??\btpadhdd:` e `\??\btpadhdd:`), gerencia a
-    trava `boot.lock`/`disabled`, registra o USB e roda o loop de 2 ms.
+    trava `boot.lock`/`disabled`, registra o USB, dispara notificações (`notify_tick`
+    com fila assíncrona via `XamTaskSchedule`) e roda o loop de 2 ms.
   - `xinput_hook.c`: desvios de prólogo (`mflr r12; bl __savegprlr_N; stwu ...`)
-    com trampolim único (evitando fusão do `/OPT:ICF`) e seqlock para publicação
-    de estado; sempre chama o original primeiro para nunca tomar a porta de um
-    controle original.
+    com trampolim único (evitando fusão do `/OPT:ICF`), seqlock para publicação
+    de estado e consulta de porta atribuída (`xh_user`); sempre chama o original
+    primeiro para nunca tomar a porta de um controle original.
   - `vpad.c`: vincula controles ao `xam` com handle nibble `6` (`0x60000000|i`),
-    intercepta os thunks `XInputd*` do `xam`, monitora e retoma thunks
-    sobrescritos por outros plugins (`guia360.xex`) e dispara `SysReq` ao
-    pressionar ou segurar o botão Home (`0x0400`).
+    guarda o jogador devolvido (`vp_player`), intercepta os thunks `XInputd*` do
+    `xam`, monitora e retoma thunks sobrescritos por outros plugins (`guia360.xex`)
+    e dispara `SysReq` ao pressionar ou segurar o botão Home (`0x0400`).
 
 ---
 
@@ -189,6 +194,26 @@ Detalhes críticos confirmados no hardware:
    - O worker do `xam` (`0x816F0410`) consulta `XInputdGetDeviceStats` (`0x81A73014`, layout
      0x1C bytes com barramento `0x20000000` em `+0xC`) e o `hud.xex`/`guia360.xex` passam a
      ler o estado via `XamInputGetKeystrokeEx` (`0x816F4AE0` → `0x816F3608`) / `ReadState`.
+
+### 4.4 Notificações do sistema (`XNotifyQueueUI` e `XamTask`)
+- **`XNotifyQueueUI` (`ord 656` / `0x290` em `0x816AAC08`):** encaminha para
+  `XNotifyQueueUIEx` (`0x816A9DE8`, `ord 664`) → `XMsgProcessRequest(0xFE, 0x21013, ...)`
+  (`0x816A3128`) com 5 argumentos `(dwType, dwUserIndex, dwPriority, pwszStringParam, qwParam)`.
+- **Motivo do erro `0x8007000E` (`E_OUTOFMEMORY`) em chamadas diretas de plugin:** quando
+  `KeGetCurrentProcessType() == 2` (thread de sistema criada via `ExCreateThread`),
+  `XMsgProcessRequest` roda *in-process* (`0x816A2F88`) na própria thread chamadora e chega
+  a `0x816AA070`, que verifica `XamTaskGetCurrentTask()` (`0x816B8098`, via TLS). Sem TLS
+  de task válido, `0x816AA0E0` retorna `NULL` direto e `0x816AAC70` devolve `0x8007000E`.
+- **Solução aplicada (`plugin.c`):** agendar o callback via `XamTaskSchedule` (`ord 431` em
+  `0x816BA440`, `attrs = { dwFlags = 2, dwStackSize = 0 }`) + `XamTaskCloseHandle`
+  (`ord 433` em `0x816B7B80`), que executa dentro do wrapper `0x816B9668` com TLS válido
+  (confirmado ao vivo com retorno `00000000`).
+- **Tipos e quadrante do jogador (tabela em `0x815F82B0`):** o tipo `19` (`0x13`,
+  `ico_32x_controller.png`) usa string fixa (`str_id = 0x94`); tipos com `str_id = 0x42`
+  (`"%s"`), como `34` (`0x22`, `xam://signed_in.png`), `14` (`0x0E`,
+  `xam://ico_32x_prefPlayW.png`) ou fallback `xam://generic.png`, exibem texto livre UTF-16
+  (`pwszStringParam`, aceitando `\n`). Passar `dwUserIndex` entre `0` e `3` acende
+  `Indicator1..4` (`1 << dwUserIndex` em `0x816ABFFC` → `0x816A9968`).
 
 ---
 

@@ -297,6 +297,14 @@ void xh_flush_word(void *p) { flush_word(p); }
 
 void xh_set_external(unsigned mask) { g_external = mask; }
 
+int xh_user(int slot)
+{
+    LONG u;
+    if (slot < 0 || slot >= BTPAD_MAX_PADS) return -1;
+    u = g_user[slot];
+    return (u >= 0 && u < BTPAD_MAX_PADS) ? (int)u : -1;
+}
+
 int xh_take_rumble(int slot, uint8_t *strong, uint8_t *weak)
 {
     LONG v = g_rumble[slot];

@@ -23,4 +23,7 @@ int  vp_install(vp_log_fn log);
  * conectam/saem. Devolve uma mascara dos slots ligados (bit n = slot n). */
 unsigned vp_tick(vp_log_fn log);
 
+/* Jogador (0 a 3) atribuido pelo xam ao slot; -1 se nao vinculado. */
+int      vp_player(int slot);
+
 #endif

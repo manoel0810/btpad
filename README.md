@@ -4,7 +4,7 @@ Plugin de sistema do Dashlaunch para usar **controles Bluetooth no Xbox 360 RGH*
 
 Também inclui uma versão para Windows/PC (`btpad.exe`, via libusb) para testar a pilha e gerar as chaves de pareamento.
 
-> **Estado atual (21/12/2026):** **funcional no console (kernel retail 2.0.17559.0).** Testado em hardware com o dongle USB Bluetooth e controle em modo DualShock 4: entradas, jogos, dashboard, botão **Home/Guide** (toque curto), tela de desligar (segurar Home por 2 s), navegação dentro dessas telas e reconexão automática.
+> **Estado atual (21/12/2026):** **funcional no console (kernel retail 2.0.17559.0).** Testado em hardware com o dongle USB Bluetooth e controle em modo DualShock 4: entradas, jogos, dashboard, notificações nativas do Xbox ao conectar/desconectar, botão **Home/Guide** (toque curto), tela de desligar (segurar Home por 2 s), navegação dentro dessas telas e reconexão automática.
 
 ---
 
@@ -14,6 +14,7 @@ Também inclui uma versão para Windows/PC (`btpad.exe`, via libusb) para testar
 - **Transporte USB direto no kernel (`Usbd*`):** registra driver para dongles Bluetooth classe `E0/01/01` e força a reenumeração de dongles que já estavam plugados ao ligar o console (`UsbdTitleDriverResetAllUnrecognizedPorts`).
 - **Controle virtual no `xam.xex` (`0x6000000n`):** vincula cada controle Bluetooth ao usuário pelo `DrvSetUserBindingCallback`, intercepta os thunks `XInputd*` do `xam` (encadeando com outros plugins como o `guia360.xex`) e implementa a lógica do botão **Home/Guide** via `DrvSetSysReqCallback`.
 - **Fallback por `XamInput*`:** intercepta `XamInputGetCapabilities`, `XamInputGetState` e `XamInputSetState` para preencher portas livres sem disputar com controles originais.
+- **Notificações nativas (`XNotifyQueueUI`):** exibe um *toast* do Xbox ao conectar e desconectar informando conexão Bluetooth, modo de operação (`DS4`) e jogador atribuído (acendendo o quadrante correspondente), agendado via `XamTaskSchedule` no `xam.xex`.
 - **Escalonamento estável:** a thread do plugin roda em **CPU 5** com `THREAD_PRIORITY_HIGHEST`, evitando inanição pelas threads de interface do `xam` quando o Guide ou a tela de desligar abrem.
 - **Trava de segurança em HD (`Hdd:\btpad\`):** usa `boot.lock` durante os trechos de risco (boot, conexão de dongle e conexão de controle) e cria `disabled` se a inicialização falhar, impedindo ciclos de travamento.
 
@@ -121,7 +122,7 @@ O `btpad.exe` envia HCI direto pelo libusb, então no Windows o dongle precisa u
 | `xbox360/usb_transport.c`, `.h` | Driver USB do console para dongles `E0/01/01` e reenumeração no boot |
 | `xbox360/xinput_hook.c`, `.h` | Desvio de `XamInput*` no `xam.xex`, publicação thread-safe e vibração |
 | `xbox360/vpad.c`, `.h` | Controle virtual `0x6000000n`, interceptação de thunks `XInputd*` e Home/SysReq |
-| `xbox360/plugin.c` | Ponto de entrada (`DllMain`), thread em CPU 5, trava de segurança, log e loop principal |
+| `xbox360/plugin.c` | Ponto de entrada (`DllMain`), thread em CPU 5, trava de segurança, notificações (`XNotifyQueueUI`), log e loop principal |
 | `xbox360/build_plugin.bat`, `xex.xml` | Script e configuração de build do `btpad.xex` no XDK |
 | `PLANO.md` | Notas técnicas, engenharia reversa do Xbox 360 17559 e próximos passos |
 

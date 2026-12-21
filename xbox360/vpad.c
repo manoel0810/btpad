@@ -52,6 +52,7 @@ static dev_stats_fn  g_next_stats;
 static bind_fn       g_bind;
 static int           g_bound[BTPAD_MAX_PADS];
 static int           g_failed[BTPAD_MAX_PADS];
+static int           g_player[BTPAD_MAX_PADS] = { -1, -1, -1, -1 };
 
 /* ---------------- diagnostico ----------------
  * Contadores por ponto desviado (so chamadas com handle nosso) e o ultimo
@@ -394,9 +395,11 @@ unsigned vp_tick(vp_log_fn log)
             if (r < 0) {
                 g_bound[i] = 0;
                 g_failed[i] = 1;                       /* nao insiste ate desconectar */
+                g_player[i] = -1;
                 log("vpad: xam recusou ligar o controle %d (handle %08lX): %08lX\n",
                     i + 1, (unsigned long)h, (unsigned long)r);
             } else {
+                g_player[i] = (player < BTPAD_MAX_PADS) ? (int)player : -1;
                 log("vpad: controle %d ligado (handle %08lX, id %08lX): jogador %u\n", i + 1,
                     (unsigned long)h, (unsigned long)(VP_ID_BASE | (DWORD)i), (unsigned)player + 1);
             }
@@ -407,10 +410,17 @@ unsigned vp_tick(vp_log_fn log)
             }
             g_bound[i] = 0;
             g_failed[i] = 0;
+            g_player[i] = -1;
         }
         if (g_bound[i]) guide_tick(i, h, conn && (st.pad.buttons & BTPAD_GUIDE), log);
         else g_guide[i] = 0;
         if (g_bound[i]) mask |= 1u << i;
     }
     return mask;
+}
+
+int vp_player(int slot)
+{
+    if (slot < 0 || slot >= BTPAD_MAX_PADS || !g_bound[slot]) return -1;
+    return g_player[slot];
 }

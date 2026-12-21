@@ -36,6 +36,8 @@ int  xh_read(int slot, btpad_state_t *out);
 /* Slots ligados ao xam pelo controle virtual (bit n = slot n) nao
  * recebem porta direta pelo fallback XamInput. */
 void xh_set_external(unsigned mask);
+/* Jogador (0 a 3) atribuido pelo fallback XamInput ao slot; -1 se sem porta. */
+int  xh_user(int slot);
 /* Torna visivel uma palavra de codigo recem-gravada. */
 void xh_flush_word(void *p);
 

@@ -48,6 +48,8 @@ DWORD ExCreateThread(PHANDLE Handle, DWORD StackSize, LPDWORD ThreadId, VOID *Ap
                      LPTHREAD_START_ROUTINE Start, LPVOID Param, DWORD CreationFlags);
 VOID  XapiThreadStartup(VOID (__cdecl *Start)(VOID *), VOID *Param);
 ULONG DbgPrint(const char *fmt, ...);
+LONG  XexGetModuleHandle(PCSTR name, PHANDLE handle);
+LONG  XexGetProcedureAddress(HANDLE module, DWORD ordinal, PVOID *address);
 #ifdef __cplusplus
 }
 #endif
@@ -259,6 +261,180 @@ static void key_save(void *ctx, const uint8_t a[6], const uint8_t k[16])
 
 static uint32_t now_ms(void *ctx) { (void)ctx; return (uint32_t)GetTickCount(); }
 
+/* ---------------- notificacoes do Xbox (XNotifyQueueUI) ---------------- */
+
+/* XNotifyQueueUI executado direto numa thread ExCreateThread falha com
+ * 8007000E (E_OUTOFMEMORY) porque XMsgProcessRequest roda in-process quando
+ * KeGetCurrentProcessType()==2 e exige XamTaskGetCurrentTask()!=NULL (TLS).
+ * Agendar via XamTaskSchedule roda dentro do wrapper de task do XAM. */
+#define XNOTIFY_ORD        656     /* XNotifyQueueUI no xam.xex */
+#define XAMTASK_SCHED_ORD  431     /* XamTaskSchedule (0x01AF) */
+#define XAMTASK_CLOSE_ORD  433     /* XamTaskCloseHandle (0x01B1) */
+#define XNOTIFY_TYPE_XBOX  34      /* 0x22: icone Xbox/perfil, aceita texto livre */
+#define XNOTIFY_WAIT_MS    600     /* espera atribuicao de jogador antes de notificar */
+
+typedef DWORD (WINAPI *xnotify_ui_fn)(DWORD type, DWORD user, DWORD priority,
+                                      LPCWSTR text, ULONGLONG param);
+typedef struct { DWORD dwFlags; DWORD dwStackSize; } xam_task_attr_t;
+typedef LONG (WINAPI *xam_task_cb_t)(LPVOID param);
+typedef LONG (WINAPI *xam_task_sched_fn)(xam_task_cb_t cb, LPVOID param,
+                                         const xam_task_attr_t *attr, PHANDLE task);
+typedef VOID (WINAPI *xam_task_close_fn)(HANDLE task);
+
+typedef struct {
+    volatile LONG state;           /* 0=livre, 1=em andamento, 2=concluido */
+    DWORD         user;
+    LONG          result;
+    char          label[96];
+    wchar_t       wmsg[96];
+} notify_job_t;
+
+static xnotify_ui_fn g_xnotify_fn;
+static notify_job_t  g_notify_jobs[8];
+
+static const char *short_mode_name(const char *drv_name)
+{
+    static const struct { const char *full; const char *short_name; } map[] = {
+        { "DualShock 4", "DS4" },
+    };
+    int k;
+    if (!drv_name || !drv_name[0]) return "HID";
+    for (k = 0; k < (int)(sizeof(map) / sizeof(map[0])); k++)
+        if (!strcmp(drv_name, map[k].full)) return map[k].short_name;
+    return drv_name;
+}
+
+static LONG WINAPI notify_task_cb(LPVOID param)
+{
+    notify_job_t *j = (notify_job_t *)param;
+    j->result = (LONG)g_xnotify_fn(XNOTIFY_TYPE_XBOX, j->user, 1, j->wmsg, 0ULL);
+    __lwsync();
+    j->state = 2;
+    return 0;
+}
+
+static void send_pad_notify(int connected, const char *mode, int player)
+{
+    static xam_task_sched_fn sched_fn;
+    static xam_task_close_fn close_fn;
+    static int tried;
+    static const xam_task_attr_t attr = { 2, 0 }; /* 2 = task dedicada com TLS valido */
+    notify_job_t *j = NULL;
+    HANDLE task = NULL;
+    LONG sr;
+    int k;
+
+    if (!tried) {
+        HANDLE xam = NULL;
+        PVOID a_not = NULL, a_sch = NULL, a_cls = NULL;
+        tried = 1;
+        if (XexGetModuleHandle("xam.xex", &xam) >= 0 && xam &&
+            XexGetProcedureAddress(xam, XNOTIFY_ORD, &a_not) >= 0 && a_not &&
+            XexGetProcedureAddress(xam, XAMTASK_SCHED_ORD, &a_sch) >= 0 && a_sch &&
+            XexGetProcedureAddress(xam, XAMTASK_CLOSE_ORD, &a_cls) >= 0 && a_cls) {
+            g_xnotify_fn = (xnotify_ui_fn)a_not;
+            sched_fn = (xam_task_sched_fn)a_sch;
+            close_fn = (xam_task_close_fn)a_cls;
+        } else {
+            log_line("notify: exports do xam (XNotify/XamTask) indisponiveis\n");
+        }
+    }
+    if (!g_xnotify_fn || !sched_fn || !close_fn) return;
+
+    for (k = 0; k < (int)(sizeof(g_notify_jobs) / sizeof(g_notify_jobs[0])); k++) {
+        if (g_notify_jobs[k].state == 0) { j = &g_notify_jobs[k]; break; }
+    }
+    if (!j) {
+        log_line("notify: fila ocupada; aviso descartado\n");
+        return;
+    }
+
+    if (player >= 0 && player < BTPAD_MAX_PADS) {
+        _snprintf(j->label, sizeof(j->label) - 1,
+                  connected ? "Bluetooth (%s) conectado\nJogador %d"
+                            : "Bluetooth (%s) desconectado\nJogador %d",
+                  mode, player + 1);
+        j->user = (DWORD)player;
+    } else {
+        _snprintf(j->label, sizeof(j->label) - 1,
+                  connected ? "Bluetooth (%s) conectado"
+                            : "Bluetooth (%s) desconectado",
+                  mode);
+        j->user = 0xFF;
+    }
+    j->label[sizeof(j->label) - 1] = 0;
+    for (k = 0; j->label[k] && k < (int)(sizeof(j->wmsg) / sizeof(j->wmsg[0])) - 1; k++)
+        j->wmsg[k] = (wchar_t)(unsigned char)j->label[k];
+    j->wmsg[k] = 0;
+    for (k = 0; j->label[k]; k++)
+        if (j->label[k] == '\n') j->label[k] = ' ';
+
+    j->result = 0;
+    __lwsync();
+    j->state = 1;
+    sr = sched_fn(notify_task_cb, j, &attr, &task);
+    if (sr < 0) {
+        j->state = 0;
+        log_line("notify: XamTaskSchedule falhou (%08lX) para \"%s\"\n",
+                 (unsigned long)sr, j->label);
+        return;
+    }
+    if (task) close_fn(task);
+}
+
+static void notify_tick(int hooked, int vpad)
+{
+    static int was_conn[BTPAD_MAX_PADS];
+    static int pending[BTPAD_MAX_PADS];
+    static DWORD pending_t0[BTPAD_MAX_PADS];
+    static int last_player[BTPAD_MAX_PADS] = { -1, -1, -1, -1 };
+    static char last_mode[BTPAD_MAX_PADS][24];
+    DWORD now = GetTickCount();
+    int i;
+
+    for (i = 0; i < (int)(sizeof(g_notify_jobs) / sizeof(g_notify_jobs[0])); i++) {
+        if (g_notify_jobs[i].state == 2) {
+            __lwsync();
+            log_line("notify: \"%s\" (user=%lu) -> %08lX\n",
+                     g_notify_jobs[i].label, (unsigned long)g_notify_jobs[i].user,
+                     (unsigned long)g_notify_jobs[i].result);
+            g_notify_jobs[i].state = 0;
+        }
+    }
+
+    for (i = 0; i < BTPAD_MAX_PADS; i++) {
+        btpad_state_t st;
+        int c = bt_usb_is_up() && btpad_get_state(i, &st);
+        int p = -1;
+        if (vpad) p = vp_player(i);
+        if (p < 0 && hooked) p = xh_user(i);
+
+        if (c) {
+            if (!was_conn[i]) {
+                if (!pending[i]) { pending[i] = 1; pending_t0[i] = now; }
+                if (p >= 0 || !hooked || now - pending_t0[i] >= XNOTIFY_WAIT_MS) {
+                    const char *m = short_mode_name(st.name);
+                    strncpy(last_mode[i], m, sizeof(last_mode[i]) - 1);
+                    last_mode[i][sizeof(last_mode[i]) - 1] = 0;
+                    last_player[i] = p;
+                    was_conn[i] = 1;
+                    pending[i] = 0;
+                    send_pad_notify(1, last_mode[i], last_player[i]);
+                }
+            } else if (p >= 0) {
+                last_player[i] = p;
+            }
+        } else {
+            pending[i] = 0;
+            if (was_conn[i]) {
+                was_conn[i] = 0;
+                send_pad_notify(0, last_mode[i], last_player[i]);
+                last_player[i] = -1;
+            }
+        }
+    }
+}
+
 /* ---------------- thread principal ---------------- */
 
 static void log_pads(void)
@@ -374,6 +550,7 @@ static void run(void)
                 xh_assign_tick(log_line);
             }
         }
+        notify_tick(hooked, vpad);
         risk_tick();
         g_btpad_diag.heartbeat++;
 
