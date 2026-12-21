@@ -115,6 +115,7 @@ Tudo que depende da plataforma passa por `btpad_platform_t`.
 - **No modo Switch (Y + Home)**, o controle pareou e abriu o HID, mas o código o tratou como
   DS4, e o controle desconectou sozinho (motivo 0x13). Isso confirma que identificar o tipo de
   controle (SDP Device ID, fase 1b) é necessário antes de aceitar outros modos.
+  **Atualização (21/12/2026, com o SDP):** ver "Modo Switch identificado" na fase 1b.
 
 ### Fase 1b: mais controles
 - [x] Ler o SDP Device ID (VID/PID) para escolher o driver automaticamente. **Feito em
@@ -124,13 +125,80 @@ Tudo que depende da plataforma passa por `btpad_platform_t`.
   abre depois do SDP; na entrada, o HID espera o SDP para escolher o driver. Falha ou 1,5 s sem
   resposta: segue sem VID/PID (DS4). Testado: os dois GameSir em modo DS4 respondem
   `054C:09CC` (DualShock 4 v2, fonte USB-IF).
-- Drivers para DualSense, Switch Pro e 8BitDo (modo Switch ou DInput).
+- **Modo Switch identificado (21/12/2026):** o GameSir em Y + Home (endereço
+  `E6:73:6C:C3:03:05`, chave já salva em `linkkeys.bin`) responde ao SDP como
+  **`057E:2009` = Switch Pro Controller** (VID fonte USB-IF). Ele também consulta o nosso SDP e
+  abre os canais HID sozinho. Com a resposta ao SDP, **não cai mais** (antes caía com 0x13),
+  mas, sem driver próprio, é lido como DS4 e todas as entradas ficam em 0. Isso confirma que
+  ele fala o protocolo do Switch Pro e serve de controle de teste para esse driver.
+- Driver Switch Pro (`core/switchpro.c`, ligado a `057E:2009` na tabela de `hid.c`), adiado:
+  - pedir o modo completo (subcomando `0x03` = `0x30`) para receber relatórios `0x30` a 60 Hz,
+    com analógicos de 12 bits; ao conectar, ele manda só o relatório simples `0x3F`;
+  - mapear para XInput (A/B e X/Y trocados; ZL/ZR digitais viram 0/255);
+  - calibração dos analógicos lida por SPI (subcomando `0x10`); para começar, centro fixo ~2048;
+  - LED do jogador (subcomando `0x30`) e HD rumble simples proporcional aos gatilhos.
+- Drivers para DualSense e 8BitDo (modo Switch ou DInput).
 - Depois: BLE (GATT/HOGP) para controles Xbox Series e Xbox One com firmware novo.
   É o maior bloco de trabalho e fica para o final.
 
 ### Fase 2: transporte USB no console
 - Estudar o plugin de Wi-Fi/BT que já existe. **É a peça mais importante para
   reaproveitar:** ele já fala com dongles USB pelo driver do kernel.
+- **API USB do kernel levantada (21/12/2026, offline, no `dumps/xboxkrnl_17559.bin`):** o
+  XDK não tem headers `Usbd*`, mas o kernel exporta um driver USB completo. Endereços no 17559
+  (resolvidos com `ferramentas/find_exports.py`; os três marcados ✓ batem com o que já tínhamos
+  visto o `WgcAddDevice` usar, o que valida a resolução):
+
+  | Ordinal | Função | 17559 |
+  |---|---|---|
+  | 0x2F3 | `UsbdRegisterDriverObject` | 0x800D90B0 |
+  | 0x2F4 | `UsbdUnregisterDriverObject` | 0x800D90F8 |
+  | 0x2E4 | `UsbdAddDeviceComplete` | 0x800D69D8 |
+  | 0x2EF | `UsbdRemoveDeviceComplete` | 0x800D80E8 |
+  | 0x2F7 | `UsbdGetDeviceDescriptor` | 0x800D83C0 |
+  | 0x2E8 | `UsbdGetEndpointDescriptor` ✓ | 0x800D83E0 |
+  | 0x2E9 | `UsbdIsDeviceAuthenticated` ✓ | 0x800D8748 |
+  | 0x2EA | `UsbdOpenDefaultEndpoint` | 0x800D8180 |
+  | 0x2EB | `UsbdOpenEndpoint` | 0x800D81A0 |
+  | 0x2EC | `UsbdQueueAsyncTransfer` ✓ (o pedido vendor `0xC0/0x01` do Wgc sai por aqui) | 0x800D8278 |
+  | 0x2E5 | `UsbdCancelAsyncTransfer` | 0x800D82E8 |
+  | 0x2ED / 0x2EE | `UsbdQueueCloseDefaultEndpoint` / `UsbdQueueCloseEndpoint` | 0x800D81F8 / 0x800D8238 |
+  | 0x37C | `UsbdResetEndpoint` | 0x800D81C8 |
+  | 0x2F6 | `UsbdResetDevice` | 0x800D8B58 |
+  | 0x2E6 / 0x2E7 | `UsbdGetDeviceSpeed` / `UsbdGetDeviceTopology` | 0x800D8528 / 0x800D8600 |
+  | 0x37A / 0x37B | `UsbdTitleDriverResetAllUnrecognizedPorts` / `UsbdTitleDriverSetUnrecognizedPort` | 0x800D9BB8 / 0x800D95E8 |
+  | 0x37D / 0x37E | `UsbdSetTimer` / `UsbdCancelTimer` | 0x800D92D8 / 0x800D9240 |
+
+  **Consequência:** o próprio driver de controles (`Wgc*`) é um exemplo vivo de driver USB do
+  kernel: registra-se, recebe o dispositivo em `WgcAddDevice`, lê descritores, abre endpoints e
+  manda transferências com `UsbdQueueAsyncTransfer` (a URB fica em `slot+0x6C`). Dá para tirar
+  dele as assinaturas e as estruturas (objeto de driver, URB, callback de conclusão) sem
+  depender do plugin de terceiros. O dongle BT é classe `E0/01/01`, que nenhum driver do kernel
+  reivindica; o btpad registraria o próprio driver para essa classe.
+- [x] **`xbox360/usbd.h` escrito (21/12/2026)**, por engenharia reversa offline do dump (Wgc,
+  driver de armazenamento e enumeração do Usbd). Compila com o `cl.exe` do XDK, com os offsets
+  conferidos por `C_ASSERT`. O `xboxkrnl.lib` do XDK já tem os símbolos de importação de todos
+  os `Usbd*`; faltavam só os protótipos. O que se descobriu:
+  - **Enumeração:** para cada interface de um dispositivo novo, o Usbd consulta **primeiro a
+    lista dos drivers registrados** (`0x801A8048`), chamando `Match(ifdesc, devdesc, self)` de
+    cada um; só se ninguém quiser cai nos drivers internos (tabela por classe: `FF/5D/01` → Wgc
+    etc.). Se nada servir: `UsbdTitleDriverSetUnrecognizedPort(dev, 1)` e
+    `UsbdAddDeviceComplete(dev, 0xC0000001)`.
+  - **Objeto de driver:** `+0x00` LIST_ENTRY, `+0x08` flags (internos: `0x0002cc00`, cc ≈
+    classe), `+0x0C` AddDevice(dev), `+0x10` RemoveDevice(dev), `+0x14` Match, `+0x18`
+    callback opcional. O AddDevice chama `UsbdAddDeviceComplete(dev, 0)` e abre os endpoints.
+  - **Endpoints:** `UsbdOpenDefaultEndpoint(dev, &ep)`;
+    `UsbdOpenEndpoint(dev, tipo 2/3, bEndpointAddress, maxpacket nativo, bInterval, &ep)`.
+  - **URB** (≥ 0x28 bytes): `+0x04` conclusão `(urb, status)`, `+0x08` contexto, `+0x10`
+    flags (1 no interrupt IN do Wgc), `+0x14` buffer, `+0x18` tamanho, `+0x1C` bytes
+    transferidos, `+0x20` setup packet (little-endian). Cancelada = `0xC0000120`.
+  - Marcados `[?]` no header: `Flags` do objeto e da URB, `RemoveDeviceComplete`, o callback
+    `+0x18` e as funções de timer.
+- **Próximo passo:** o transporte em si (`xbox360/usb_transport.c`): Match para `E0/01/01`
+  interface 0, AddDevice abrindo os 4 endpoints, URBs sempre pendentes de interrupt IN e bulk
+  IN, fila entre a DPC de conclusão e a thread da pilha, e envio de comandos (control
+  `0x20/0x00`) e ACL (bulk OUT). Fica só compilando com o XDK até o teste no console, que só
+  acontece com a liberação do usuário.
 - Implementar `usbd_send_cmd`, `usbd_send_acl` e as leituras sempre pendentes.
 - Guardar as chaves de pareamento no HD.
 - **Pronto quando:** o console pareia um DS4 e registra no log os botões apertados.
