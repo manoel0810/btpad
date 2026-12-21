@@ -38,10 +38,26 @@ static uint32_t now_ms(void *ctx)
 #endif
 }
 
+/* Bloco de estado: uma linha por controle, sempre no fim da tela. E
+ * redesenhado no lugar com codigos ANSI (sobe N linhas e limpa ate o fim),
+ * para nao poluir o terminal quando ha varios controles. */
+static int  status_rows;                        /* linhas do bloco na tela */
+static char status_last[BTPAD_MAX_PADS * 96];   /* ultimo conteudo desenhado */
+
+static void status_erase(void)
+{
+    if (status_rows) {
+        printf("\x1b[%dA\x1b[J", status_rows);
+        fflush(stdout);         /* antes de qualquer fprintf(stderr) */
+        status_rows = 0;
+    }
+    status_last[0] = 0;
+}
+
 static void log_fn(const char *fmt, ...)
 {
     va_list ap;
-    printf("\r%-100s\r", "");   /* limpa a linha de status */
+    status_erase();             /* o log entra acima; o bloco volta no proximo print_status */
     va_start(ap, fmt);
     vprintf(fmt, ap);
     va_end(ap);
@@ -105,6 +121,7 @@ static int tx_push(int is_cmd, const uint8_t *buf, int len)
 {
     int next = (txq_tail + 1) % TXQ;
     if (next == txq_head || len > (int)sizeof(txq[0].buf)) {
+        status_erase();
         fprintf(stderr, "fila de envio cheia\n");
         return -1;
     }
@@ -127,7 +144,7 @@ static void tx_flush(void)
             r = libusb_control_transfer(dev, 0x20, 0x00, 0, 0, p->buf, (uint16_t)p->len, 1000);
         else
             r = libusb_bulk_transfer(dev, ep_bulk_out, p->buf, p->len, &done, 1000);
-        if (r < 0) fprintf(stderr, "envio USB falhou: %s\n", libusb_error_name(r));
+        if (r < 0) { status_erase(); fprintf(stderr, "envio USB falhou: %s\n", libusb_error_name(r)); }
         txq_head = (txq_head + 1) % TXQ;
     }
 }
@@ -224,18 +241,28 @@ static int open_dongle(libusb_context *uctx)
 
 static void print_status(void)
 {
-    char line[512];
-    int pos = 0;
+    char buf[sizeof(status_last)];
+    int pos = 0, rows = 0;
+    buf[0] = 0;
     for (int i = 0; i < BTPAD_MAX_PADS; i++) {
         btpad_state_t st;
         if (btpad_get_state(i, &st)) {
-            pos += snprintf(line + pos, sizeof(line) - pos, "P%d btn=%04X LX=%6d LY=%6d LT=%3u RT=%3u | ",
+            /* ~68 colunas: cabe num terminal de 80 */
+            pos += snprintf(buf + pos, sizeof(buf) - pos,
+                            "P%d btn=%04X  LX=%6d LY=%6d  RX=%6d RY=%6d  LT=%3u RT=%3u\n",
                             i + 1, st.pad.buttons, st.pad.thumb_lx, st.pad.thumb_ly,
+                            st.pad.thumb_rx, st.pad.thumb_ry,
                             st.pad.left_trigger, st.pad.right_trigger);
+            rows++;
             btpad_set_rumble(i, st.pad.left_trigger, st.pad.right_trigger);
         }
     }
-    if (pos) { printf("\r%s", line); fflush(stdout); }
+    if (strcmp(buf, status_last) == 0) return;   /* nada mudou: nao redesenha */
+    status_erase();
+    fputs(buf, stdout);
+    status_rows = rows;
+    memcpy(status_last, buf, (size_t)pos + 1);
+    fflush(stdout);
 }
 
 int main(int argc, char **argv)
@@ -249,6 +276,17 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "pair") == 0) pair_now = 1;
         else if (sscanf(argv[i], "%x:%x", &v, &p) == 2) { want_vid = (uint16_t)v; want_pid = (uint16_t)p; }
     }
+
+#ifdef _WIN32
+    {   /* liga os codigos ANSI no console do Windows (bloco de estado) */
+#ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
+#define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
+#endif
+        HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+        DWORD mode;
+        if (GetConsoleMode(h, &mode)) SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+    }
+#endif
 
     if (libusb_init(&uctx) < 0) { fprintf(stderr, "libusb_init falhou\n"); return 1; }
     if (!open_dongle(uctx)) {
@@ -297,7 +335,7 @@ int main(int argc, char **argv)
         uint32_t now = now_ms(NULL);
         if (now - last_print >= 100) { last_print = now; print_status(); }
     }
-    if (usb_dead) fprintf(stderr, "\nDongle desconectado ou erro de USB.\n");
+    if (usb_dead) { status_erase(); fprintf(stderr, "Dongle desconectado ou erro de USB.\n"); }
 
     libusb_release_interface(dev, 0);
     libusb_close(dev);

@@ -97,8 +97,9 @@ Tudo que depende da plataforma passa por `btpad_platform_t`.
   outros controles; anotar para a fase 1b, junto da leitura do SDP Device ID.
 - Os controles às vezes caem uma vez (motivo 0x13) logo depois de ficar prontos e reconectam
   sozinhos em seguida. Observar se isso se repete.
-- No PC, a linha de estado com dois controles fica maior que a largura do terminal, e o `\r`
-  não a sobrescreve direito (a tela fica poluída). É só visual, em `pc/main.c`.
+- ~~No PC, a linha de estado com dois controles fica maior que a largura do terminal, e o `\r`
+  não a sobrescreve direito (a tela fica poluída).~~ **Resolvido em 21/12/2026:** agora é um
+  bloco com uma linha por controle, redesenhado no lugar com ANSI só quando muda (inclui RX/RY).
 
 **Notas do teste de 21/12/2026:**
 - **Dongle Barrot Bluetooth 6.0 (`33FA:0012`):** HCI padrão, sem firmware para carregar. No
