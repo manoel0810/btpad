@@ -15,8 +15,18 @@ uint32_t crc32_calc(uint32_t crc, const uint8_t *d, int len)
     return ~crc;
 }
 
-static int16_t axis(uint8_t v)     { return (int16_t)((((int)v << 8) | v) - 32768); }
-static int16_t axis_inv(uint8_t v) { return (int16_t)(-1 - axis(v)); }
+static int16_t axis(uint8_t v)
+{
+    if (v == 0x80) return 0;
+    return (int16_t)((v < 0x80) ? (((int)v - 128) * 256) : (((int)v - 128) * 258));
+}
+
+static int16_t axis_inv(uint8_t v)
+{
+    int32_t a = -(int32_t)axis(v);
+    if (a > 32767) a = 32767;
+    return (int16_t)a;
+}
 
 /* Cor da barra de luz por jogador, como no PS4. */
 static const uint8_t player_color[4][3] = {
@@ -63,6 +73,19 @@ static void ds4_on_open(bt_conn_t *c)
     c->out_dirty = 1;           /* manda cor do jogador no proximo tick */
 }
 
+static uint8_t trig_curve(uint8_t v)
+{
+    unsigned n, x = 0, bit = 1u << 14;
+    if (!v) return 0;
+    n = (unsigned)v * 255u;
+    /* Raiz quadrada: compensa a folga inicial dos gatilhos em modo DS4 sem perder o curso analogico. */
+    while (bit) {
+        if ((x | bit) * (x | bit) <= n) x |= bit;
+        bit >>= 1;
+    }
+    return (x > 255u) ? 255 : (uint8_t)x;
+}
+
 static void ds4_on_input(bt_conn_t *c, const uint8_t *r, int len, btpad_gamepad_t *out)
 {
     const uint8_t *b;
@@ -102,8 +125,8 @@ static void ds4_on_input(bt_conn_t *c, const uint8_t *r, int len, btpad_gamepad_
     out->thumb_ly = axis_inv(b[1]);
     out->thumb_rx = axis(b[2]);
     out->thumb_ry = axis_inv(b[3]);
-    out->left_trigger = b[7];
-    out->right_trigger = b[8];
+    out->left_trigger  = g_bt.trig_max ? (b[7] ? 255 : 0) : trig_curve(b[7]);
+    out->right_trigger = g_bt.trig_max ? (b[8] ? 255 : 0) : trig_curve(b[8]);
 }
 
 const hid_driver_t ds4_driver = {

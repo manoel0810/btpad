@@ -57,10 +57,12 @@ static int           g_player[BTPAD_MAX_PADS] = { -1, -1, -1, -1 };
 /* ---------------- diagnostico ----------------
  * Contadores por ponto desviado (so chamadas com handle nosso) e o ultimo
  * endereco de retorno; vp_tick loga o resumo a cada segundo com mudanca. */
-#define SPY_READ   0
-#define SPY_CAPS   1
-#define SPY_STATS  2
-#define SPY_FIRST  3
+#define SPY_READ      0
+#define SPY_CAPS      1
+#define SPY_STATS     2
+#define SPY_FIRST     3
+#define SPY_WRITE     6
+#define SPY_FF_RUMBLE 11
 typedef LONG (*any_fn)(DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
 typedef struct { const char *name; DWORD thunk; int setter; any_fn next; } spy_t;
 static spy_t g_spy[] = {
@@ -171,6 +173,55 @@ static LONG vp_dev_stats(DWORD h, DWORD r4, PBYTE c, PDWORD flag)
     return 0;
 }
 
+static volatile LONG g_vp_rumble[BTPAD_MAX_PADS];
+static LONG          g_vp_rumble_seen[BTPAD_MAX_PADS];
+
+static LONG vp_write_state(DWORD h, DWORD mode, const XINPUT_VIBRATION *vib,
+                           DWORD a6, DWORD a7, DWORD a8)
+{
+    int slot;
+    if (!is_ours(h, &slot)) {
+        typedef LONG (*ws_fn)(DWORD, DWORD, const XINPUT_VIBRATION *, DWORD, DWORD, DWORD);
+        return ((ws_fn)g_spy[SPY_WRITE].next)(h, mode, vib, a6, a7, a8);
+    }
+    if (!g_bound[slot]) {
+        spy_hit(SPY_WRITE, (DWORD)_ReturnAddress(), mode, 1);
+        return ST_NOT_CONNECTED;
+    }
+    if (vib) {
+        /* XamInputSetState passa mode=0 quando vibracao esta desligada no perfil, ou 3. */
+        uint8_t l = (mode == 0) ? 0 : (uint8_t)(vib->wLeftMotorSpeed >> 8);
+        uint8_t r = (mode == 0) ? 0 : (uint8_t)(vib->wRightMotorSpeed >> 8);
+        g_vp_rumble[slot] = (LONG)(((DWORD)l << 8) | r) | 0x10000L;
+        spy_hit(SPY_WRITE, (DWORD)_ReturnAddress(), ((DWORD)l << 8) | r, 0);
+    } else {
+        spy_hit(SPY_WRITE, (DWORD)_ReturnAddress(), mode, 0);
+    }
+    return 0;
+}
+
+static LONG vp_ff_rumble(DWORD h, const XINPUT_VIBRATION *vib, DWORD a5)
+{
+    int slot;
+    if (!is_ours(h, &slot)) {
+        typedef LONG (*fr_fn)(DWORD, const XINPUT_VIBRATION *, DWORD);
+        return ((fr_fn)g_spy[SPY_FF_RUMBLE].next)(h, vib, a5);
+    }
+    if (!g_bound[slot]) {
+        spy_hit(SPY_FF_RUMBLE, (DWORD)_ReturnAddress(), 0, 1);
+        return ST_NOT_CONNECTED;
+    }
+    if (vib) {
+        uint8_t l = (uint8_t)(vib->wLeftMotorSpeed >> 8);
+        uint8_t r = (uint8_t)(vib->wRightMotorSpeed >> 8);
+        g_vp_rumble[slot] = (LONG)(((DWORD)l << 8) | r) | 0x10000L;
+        spy_hit(SPY_FF_RUMBLE, (DWORD)_ReturnAddress(), ((DWORD)l << 8) | r, 0);
+    } else {
+        spy_hit(SPY_FF_RUMBLE, (DWORD)_ReturnAddress(), 0, 0);
+    }
+    return 0;
+}
+
 /* Espioes genericos: handle nosso -> conta; escritas devolvem 0 (ignoradas),
  * o resto segue para o destino anterior (o kernel recusa o nibble 6, como
  * antes). Outros handles: sempre o destino anterior. */
@@ -186,11 +237,11 @@ static LONG spy_call(int k, DWORD lr, DWORD a, DWORD b, DWORD c, DWORD d, DWORD 
 #define SPY_FN(k) \
     static LONG spy_##k(DWORD a, DWORD b, DWORD c, DWORD d, DWORD e, DWORD f, DWORD g, DWORD h) \
     { return spy_call(k, (DWORD)_ReturnAddress(), a, b, c, d, e, f, g, h); }
-SPY_FN(3) SPY_FN(4) SPY_FN(5) SPY_FN(6) SPY_FN(7) SPY_FN(8)
-SPY_FN(9) SPY_FN(10) SPY_FN(11) SPY_FN(12) SPY_FN(13)
+SPY_FN(3) SPY_FN(4) SPY_FN(5) SPY_FN(7) SPY_FN(8)
+SPY_FN(9) SPY_FN(10) SPY_FN(12) SPY_FN(13)
 static void *const g_spy_fn[NSPY] = {
-    0, 0, 0, (void *)spy_3, (void *)spy_4, (void *)spy_5, (void *)spy_6, (void *)spy_7,
-    (void *)spy_8, (void *)spy_9, (void *)spy_10, (void *)spy_11, (void *)spy_12, (void *)spy_13,
+    0, 0, 0, (void *)spy_3, (void *)spy_4, (void *)spy_5, (void *)vp_write_state, (void *)spy_7,
+    (void *)spy_8, (void *)spy_9, (void *)spy_10, (void *)vp_ff_rumble, (void *)spy_12, (void *)spy_13,
 };
 
 /* ---------------- thunks ---------------- */
@@ -358,8 +409,8 @@ static void spy_report(vp_log_fn log)
             continue;
         }
         prev[k] = c;
-        if (k <= SPY_CAPS && last_lr[k] == g_lr[k] && !g_fail[k] && !stopped[k] &&
-            (now / 1000) % 5) continue;
+        if ((k <= SPY_CAPS || k == SPY_WRITE) && last_lr[k] == g_lr[k] && !g_fail[k] &&
+            !stopped[k] && (now / 1000) % 5) continue;
         stopped[k] = 0;
         last_lr[k] = g_lr[k];
         if (lines++ > 400) return;
@@ -411,6 +462,8 @@ unsigned vp_tick(vp_log_fn log)
             g_bound[i] = 0;
             g_failed[i] = 0;
             g_player[i] = -1;
+            g_vp_rumble[i] = 0;
+            g_vp_rumble_seen[i] = 0;
         }
         if (g_bound[i]) guide_tick(i, h, conn && (st.pad.buttons & BTPAD_GUIDE), log);
         else g_guide[i] = 0;
@@ -432,4 +485,16 @@ int vp_has_user(int user)
     for (i = 0; i < BTPAD_MAX_PADS; i++)
         if (g_bound[i] && g_player[i] == user) return 1;
     return 0;
+}
+
+int vp_take_rumble(int slot, uint8_t *strong, uint8_t *weak)
+{
+    LONG v;
+    if (slot < 0 || slot >= BTPAD_MAX_PADS) return 0;
+    v = g_vp_rumble[slot];
+    if (!(v & 0x10000L) || v == g_vp_rumble_seen[slot]) return 0;
+    g_vp_rumble_seen[slot] = v;
+    *strong = (uint8_t)((v >> 8) & 0xFF);
+    *weak   = (uint8_t)(v & 0xFF);
+    return 1;
 }

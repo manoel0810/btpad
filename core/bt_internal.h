@@ -85,6 +85,7 @@ typedef struct {
     int      pairing;
     int      inquiry_active;
     int      connecting;
+    int      trig_max;
     bt_conn_t conns[BT_MAX_CONNS];
     btpad_state_t pads[BTPAD_MAX_PADS];
 } bt_global_t;

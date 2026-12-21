@@ -392,10 +392,25 @@ static void send_pad_notify(int connected, const char *mode, int player)
 /* ---------------- pareamento no console ---------------- */
 
 #define PAIR_COMBO_BTN   (BTPAD_LEFT_SHOULDER | BTPAD_RIGHT_SHOULDER | BTPAD_BACK)
-#define PAIR_HOLD_MS     1500
+#define TRIG_COMBO_BTN   (BTPAD_LEFT_SHOULDER | BTPAD_RIGHT_SHOULDER | BTPAD_START)
+#define PAIR_HOLD_MS     1000
 #define PAIR_POLL_MS     50
 #define PAIR_FIRST_SEC   45
 #define PAIR_NORMAL_SEC  30
+
+static int bt_combo_held(uint16_t mask, int *slot_out)
+{
+    int i;
+    if (!bt_usb_is_up()) return 0;
+    for (i = 0; i < BTPAD_MAX_PADS; i++) {
+        btpad_state_t st;
+        if (btpad_get_state(i, &st) && (st.pad.buttons & mask) == mask) {
+            if (slot_out) *slot_out = i;
+            return 1;
+        }
+    }
+    return 0;
+}
 
 static unsigned pad_conn_mask(void)
 {
@@ -412,14 +427,7 @@ static unsigned pad_conn_mask(void)
 static int pairing_combo_held(int hooked, int vpad)
 {
     int i;
-    if (bt_usb_is_up()) {
-        for (i = 0; i < BTPAD_MAX_PADS; i++) {
-            btpad_state_t st;
-            if (btpad_get_state(i, &st) &&
-                (st.pad.buttons & PAIR_COMBO_BTN) == PAIR_COMBO_BTN)
-                return 1;
-        }
-    }
+    if (bt_combo_held(PAIR_COMBO_BTN, NULL)) return 1;
     if (hooked) {
         for (i = 0; i < BTPAD_MAX_PADS; i++) {
             btpad_gamepad_t gp;
@@ -501,6 +509,38 @@ static void pairing_tick(int hooked, int vpad, unsigned long gen)
     was_pairing = pairing;
 }
 
+static void trig_mode_tick(int hooked, int vpad)
+{
+    static DWORD last_poll, combo_t0;
+    static int combo_fired;
+    DWORD now = GetTickCount();
+    int slot = -1;
+
+    if (now - last_poll < PAIR_POLL_MS) return;
+    last_poll = now;
+
+    if (bt_combo_held(TRIG_COMBO_BTN, &slot)) {
+        if (!combo_t0) combo_t0 = now | 1;
+        if (!combo_fired && now - combo_t0 >= PAIR_HOLD_MS) {
+            int max_mode = !btpad_get_trig_max();
+            int p = -1;
+            combo_fired = 1;
+            btpad_set_trig_max(max_mode);
+            if (slot >= 0) {
+                if (vpad) p = vp_player(slot);
+                if (p < 0 && hooked) p = xh_user(slot);
+            }
+            log_line("modo dos gatilhos: %s (LB+RB+Start)\n",
+                     max_mode ? "maximo 0/255" : "curva");
+            send_notify_text(p, max_mode ? "Bluetooth: gatilhos\nModo rapido (toque = 255)"
+                                         : "Bluetooth: gatilhos\nModo curva (analogico)");
+        }
+    } else {
+        combo_t0 = 0;
+        combo_fired = 0;
+    }
+}
+
 static void notify_tick(int hooked, int vpad)
 {
     static int was_conn[BTPAD_MAX_PADS];
@@ -556,23 +596,41 @@ static void notify_tick(int hooked, int vpad)
 
 /* ---------------- thread principal ---------------- */
 
+static int trig_band(uint8_t v)
+{
+    if (v >= 250) return 3;
+    if (v >= 120) return 2;
+    if (v > 0)    return 1;
+    return 0;
+}
+
 static void log_pads(void)
 {
     static uint16_t last_btn[BTPAD_MAX_PADS];
     static int      last_conn[BTPAD_MAX_PADS];
+    static int      last_lt[BTPAD_MAX_PADS], last_rt[BTPAD_MAX_PADS];
     int i;
     for (i = 0; i < BTPAD_MAX_PADS; i++) {
         btpad_state_t st;
         int c = btpad_get_state(i, &st);
+        int lt_b, rt_b;
         if (c && !last_conn[i]) {
             risk_begin(RISK_PAD_MS, "controle conectado\r\n");
             last_btn[i] = 0xFFFF;   /* forca registrar o estado inicial */
+            last_lt[i] = 0;
+            last_rt[i] = 0;
         }
-        if (c && st.pad.buttons != last_btn[i]) {
+        lt_b = c ? trig_band(st.pad.left_trigger) : 0;
+        rt_b = c ? trig_band(st.pad.right_trigger) : 0;
+        if (c && (st.pad.buttons != last_btn[i] ||
+                  (lt_b != last_lt[i] && lt_b != 1) ||
+                  (rt_b != last_rt[i] && rt_b != 1))) {
             log_line("P%d btn=%04X LX=%d LY=%d RX=%d RY=%d LT=%u RT=%u\n", i + 1, st.pad.buttons,
                      st.pad.thumb_lx, st.pad.thumb_ly, st.pad.thumb_rx, st.pad.thumb_ry,
                      st.pad.left_trigger, st.pad.right_trigger);
             last_btn[i] = st.pad.buttons;
+            last_lt[i] = lt_b;
+            last_rt[i] = rt_b;
         }
         last_conn[i] = c;
     }
@@ -661,7 +719,9 @@ static void run(void)
                 uint8_t strong, weak;
                 int c = bt_usb_is_up() && btpad_get_state(i, &st);
                 xh_publish(i, c, &st);
-                if (c && xh_take_rumble(i, &strong, &weak)) btpad_set_rumble(i, strong, weak);
+                if (c && ((vpad && vp_take_rumble(i, &strong, &weak)) ||
+                          xh_take_rumble(i, &strong, &weak)))
+                    btpad_set_rumble(i, strong, weak);
             }
             if (vpad) xh_set_external(vp_tick(log_line));
             if (GetTickCount() - last_assign >= 250) {
@@ -670,6 +730,7 @@ static void run(void)
             }
         }
         pairing_tick(hooked, vpad, gen);
+        trig_mode_tick(hooked, vpad);
         notify_tick(hooked, vpad);
         risk_tick();
         g_btpad_diag.heartbeat++;

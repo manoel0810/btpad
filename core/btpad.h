@@ -75,5 +75,8 @@ int  btpad_is_pairing(void);
 
 int  btpad_get_state(int slot, btpad_state_t *out);
 void btpad_set_rumble(int slot, uint8_t left_strong, uint8_t right_weak);
+/* max=0 aplica curva analogica nos gatilhos; max=1 envia 255 ao menor toque. */
+void btpad_set_trig_max(int max_on_touch);
+int  btpad_get_trig_max(void);
 
 #endif

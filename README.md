@@ -4,7 +4,7 @@ Plugin de sistema do Dashlaunch para usar **controles Bluetooth no Xbox 360 RGH*
 
 Também inclui uma versão para Windows/PC (`btpad.exe`, via libusb) para testar a pilha e gerar as chaves de pareamento.
 
-> **Estado atual (21/12/2026):** **funcional no console (kernel retail 2.0.17559.0).** Testado em hardware com dongle USB Bluetooth e controle em modo DualShock 4, sem depender do PC: pareamento direto no console (`Hdd:\btpad\keys.bin`), entradas, jogos, dashboard, notificações nativas do Xbox ao parear/conectar/desconectar, botão **Home/Guide** (toque curto), tela de desligar (segurar Home por 2 s), navegação dentro dessas telas e reconexão automática.
+> **Estado atual (21/12/2026):** **funcional no console (kernel retail 2.0.17559.0).** Testado em hardware com dongle USB Bluetooth e controles em modo DualShock 4, sem depender do PC: pareamento direto no console (`Hdd:\btpad\keys.bin`), entradas, vibração, modos de gatilho (analógico com curva e rápido `0/255`), jogos, dashboard, notificações nativas do Xbox ao parear/conectar/alternar modos, botão **Home/Guide** (toque curto), tela de desligar (segurar Home por 2 s), navegação dentro dessas telas e reconexão automática.
 
 ---
 
@@ -12,10 +12,11 @@ Também inclui uma versão para Windows/PC (`btpad.exe`, via libusb) para testar
 
 ### No Xbox 360 (`xbox360/btpad.xex`)
 - **Transporte USB direto no kernel (`Usbd*`):** registra driver para dongles Bluetooth classe `E0/01/01` e força a reenumeração de dongles que já estavam plugados ao ligar o console (`UsbdTitleDriverResetAllUnrecognizedPorts`).
-- **Controle virtual no `xam.xex` (`0x6000000n`):** vincula cada controle Bluetooth ao usuário pelo `DrvSetUserBindingCallback`, intercepta os thunks `XInputd*` do `xam` (encadeando com outros plugins como o `guia360.xex`) e implementa a lógica do botão **Home/Guide** via `DrvSetSysReqCallback`.
+- **Controle virtual no `xam.xex` (`0x6000000n`):** vincula cada controle Bluetooth ao usuário pelo `DrvSetUserBindingCallback`, intercepta os thunks `XInputd*` do `xam` (encadeando com outros plugins como o `guia360.xex`), encaminha a vibração de jogos e do sistema (`WriteState` e `FFSetRumble`) e implementa a lógica do botão **Home/Guide** via `DrvSetSysReqCallback`.
 - **Fallback por `XamInput*`:** intercepta `XamInputGetCapabilities`, `XamInputGetState` e `XamInputSetState` para preencher portas livres sem disputar com controles originais.
-- **Notificações nativas (`XNotifyQueueUI`):** exibe *toasts* do Xbox ao iniciar/encerrar busca de pareamento e ao conectar/desconectar informando conexão Bluetooth, modo de operação (`DS4`) e jogador atribuído (acendendo o quadrante correspondente), agendado via `XamTaskSchedule` no `xam.xex`.
-- **Pareamento direto no console:** dispensa PC e `linkkeys.bin`. Busca automaticamente na primeira inicialização (quando `keys.bin` ainda não existe), ao desplugar e replugar o dongle USB ou ao segurar **`LB + RB + Back` por 1,5 s** em qualquer controle conectado (original do 360 ou Bluetooth), salvando a chave direto em `Hdd:\btpad\keys.bin`.
+- **Notificações nativas (`XNotifyQueueUI`):** exibe *toasts* do Xbox ao iniciar/encerrar busca de pareamento, ao alternar o modo dos gatilhos e ao conectar/desconectar informando conexão Bluetooth, modo de operação (`DS4`) e jogador atribuído (acendendo o quadrante correspondente), agendado via `XamTaskSchedule` no `xam.xex`.
+- **Pareamento direto no console:** dispensa PC e `linkkeys.bin`. Busca automaticamente na primeira inicialização (quando `keys.bin` ainda não existe), ao desplugar e replugar o dongle USB ou ao segurar **`LB + RB + Back` por 1 s** em qualquer controle conectado (original do 360 ou Bluetooth), salvando a chave direto em `Hdd:\btpad\keys.bin`.
+- **Atalhos e modos dos gatilhos (`LT`/`RT`):** segurar **`LB + RB + Start` por 1 s** em um controle Bluetooth alterna em tempo real entre o modo **curva (analógico)** — padrão ao iniciar, progressivo `0..255` — e o modo **rápido (`toque = 255`)** — qualquer toque envia o máximo `255` imediatamente (ideal para FPS).
 - **Escalonamento estável:** a thread do plugin roda em **CPU 5** com `THREAD_PRIORITY_HIGHEST`, evitando inanição pelas threads de interface do `xam` quando o Guide ou a tela de desligar abrem.
 - **Trava de segurança em HD (`Hdd:\btpad\`):** usa `boot.lock` durante os trechos de risco (boot, conexão de dongle e conexão de controle) e cria `disabled` se a inicialização falhar, impedindo ciclos de travamento.
 
@@ -23,7 +24,7 @@ Também inclui uma versão para Windows/PC (`btpad.exe`, via libusb) para testar
 - **C puro e portável:** sem `malloc`, sem dependência de sistema operacional, com leitura/escrita explícita em little-endian (mesmo código no x86_64 e no PowerPC big-endian do 360).
 - **Conexão e pareamento:** inicialização do dongle, busca (inquiry), Secure Simple Pairing (*just works*), PIN legado `0000`, salvamento de chaves e reconexão automática ao apertar Home/PS.
 - **SDP:** cliente SDP Device ID (lê VID/PID do controle para escolher o driver) e servidor SDP mínimo respondendo às consultas do controle.
-- **Driver DualShock 4 (`core/ds4.c`):** botões, analógicos, gatilhos, vibração e cor da barra de luz por jogador (no modo `btpad.exe`, os gatilhos acionam a vibração para teste).
+- **Driver DualShock 4 (`core/ds4.c`):** botões, analógicos (com centro `0x80 -> 0`), gatilhos (curva analógica ou modo rápido `0/255`), vibração e cor da barra de luz por jogador (no modo `btpad.exe`, os gatilhos acionam a vibração para teste).
 - Até **4 controles simultâneos**.
 
 ---
@@ -48,9 +49,20 @@ Também inclui uma versão para Windows/PC (`btpad.exe`, via libusb) para testar
    ```
 3. **Pareamento direto no Xbox 360 (não precisa de PC):**
    - **Primeira vez (sem `Hdd:\btpad\keys.bin`):** ligue o console com o dongle Bluetooth plugado; ao aparecer a notificação `"Bluetooth: procurando controle"`, coloque o controle em modo de pareamento rápido (no GameSir T4n Lite em modo DS4: **Capture + Home por 3 s** até a luz azul piscar rápido).
-   - **Parear outro controle / re-parear depois:** segure **`LB + RB + Back` por 1,5 s** em qualquer controle já conectado (original do Xbox 360 ou Bluetooth) — segurar de novo cancela — **ou** despluge e repluge o dongle Bluetooth com o console ligado.
+   - **Parear outro controle / re-parear depois:** segure **`LB + RB + Back` por 1 s** em qualquer controle já conectado (original do Xbox 360 ou Bluetooth) — segurar de novo cancela — **ou** despluge e repluge o dongle Bluetooth com o console ligado.
    - *(Opcional)* Se já tiver `linkkeys.bin` gerado pelo `btpad.exe` no PC, copie para `Hdd:\btpad\keys.bin` (também aceita `Hdd:\btpad\linkkeys.bin`).
 4. Nas próximas vezes, basta ligar o console e apertar **Home/PS** no controle já pareado para reconectar sozinho.
+
+### Atalhos no controle e modos de operação
+
+| Atalho (segurar 1 s) | Onde funciona | Ação e notificação na tela |
+|---|---|---|
+| **`LB + RB + Back`** *(L1 + R1 + Share)* | Controle Bluetooth ou original do 360 | Inicia a busca de pareamento por 30 s (ou cancela se já estiver buscando) |
+| **`LB + RB + Start`** *(L1 + R1 + Options)* | Controle Bluetooth conectado | Alterna o modo dos gatilhos (`LT`/`RT`) entre **curva** e **rápido** |
+
+Modos dos gatilhos (`core/ds4.c`):
+- **Modo curva (analógico, padrão ao iniciar):** envia `0..255` proporcional com curva progressiva para compensar a folga inicial do gatilho sem perder o controle analógico (notificação: *Modo curva (analogico)*).
+- **Modo rápido (`toque = 255`):** qualquer toque acima de `0` já envia o valor máximo **`255`**, deixando disparo/mira em jogos de tiro imediatos (notificação: *Modo rapido (toque = 255)*).
 
 ### Arquivos usados no HD do console (`Hdd:\btpad\`)
 
@@ -132,7 +144,7 @@ O `btpad.exe` envia HCI direto pelo libusb, então no Windows o dongle precisa u
 
 ## Limitações e próximos passos
 
-- **Refinamentos no controle virtual (`vpad.c`):** usar ID derivado do endereço Bluetooth (em vez de por slot) e encaminhar vibração/luz do anel diretamente pelos thunks `XInputd*`.
+- **Refinamentos no controle virtual (`vpad.c`):** usar ID derivado do endereço Bluetooth (em vez de por slot) e repassar `SetRingOfLight` diretamente pelo thunk `XInputd*`.
 - **Novos drivers de controle:** apenas o protocolo **DS4** está implementado; **Switch Pro (`057E:2009`)**, **DualSense**, **8BitDo** e **BLE (HOGP)** (Xbox Series / Xbox One mais novos) estão planejados.
 - **Outros kernels:** endereços de thunks/ponteiros em `vpad.c` são para o **retail `17559`** (os hooks `XamInput*` em `xinput_hook.c` já resolvem por ordinal).
 

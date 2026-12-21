@@ -22,18 +22,23 @@ sobre libusb para desenvolvimento e pareamento inicial.
   - controle virtual com handle `0x6000000n` vinculado ao jogador pelo
     `DrvSetUserBindingCallback` (`0x816D9060`), interceptação dos thunks
     `XInputd*` do `xam.xex` (com retomada/encadeamento automático sobre o
-    `guia360.xex`) e suporte ao botão **Home/Guide** via `DrvSetSysReqCallback`
-    (toque curto abre o Guide; segurar por 2 s abre a tela de desligar);
+    `guia360.xex`), repasse de vibração em `WriteState`/`FFSetRumble` e suporte ao
+    botão **Home/Guide** via `DrvSetSysReqCallback` (toque curto abre o Guide;
+    segurar por 2 s abre a tela de desligar);
   - notificações nativas (`XNotifyQueueUI`, ordinal `656`) disparadas via
-    `XamTaskSchedule` (ordinal `431`) para eventos de pareamento e ao conectar/
-    desconectar cada controle, exibindo Bluetooth, modo de operação (`DS4`) e
-    jogador atribuído (`Jogador N`, com quadrante aceso);
+    `XamTaskSchedule` (ordinal `431`) para eventos de pareamento, alternância do
+    modo de gatilhos e conexão/desconexão de controles, exibindo Bluetooth, modo
+    de operação (`DS4`) e jogador atribuído (`Jogador N`, com quadrante aceso);
   - pareamento direto no Xbox 360 sem depender do PC: auto-busca (45 s) quando
     `Hdd:\btpad\keys.bin` está vazio (`g_nkeys == 0`), replug do dongle
-    (`gen > 1`, 30 s) ou atalho **`LB + RB + Back` por 1,5 s** em qualquer
-    controle conectado (Bluetooth ou original via `xh_read_real`), com negociação
-    limpa de chave nova no `Inquiry` (`EV_LINK_KEY_REQUEST`) e gravação direta
-    em `Hdd:\btpad\keys.bin`;
+    (`gen > 1`, 30 s) ou atalho **`LB + RB + Back` por 1 s** em qualquer controle
+    conectado (Bluetooth ou original via `xh_read_real`), com negociação limpa
+    de chave nova no `Inquiry` (`EV_LINK_KEY_REQUEST`) e gravação direta em
+    `Hdd:\btpad\keys.bin`;
+  - modos de gatilho configuráveis em tempo real pelo atalho **`LB + RB + Start`
+    por 1 s** em controles Bluetooth: **curva analógica** (`isqrt(v * 255)`, padrão
+    ao iniciar) ou **modo rápido (`toque = 255`)** (qualquer valor `> 0` envia `255`);
+    e centro exato dos analógicos (`0x80 -> 0`) em `core/ds4.c`;
   - thread do plugin em **CPU 5** com `THREAD_PRIORITY_HIGHEST`, corrigindo a
     inanição na CPU 2 que impedia os botões de responder dentro do Guide e da
     tela de desligar.
@@ -64,9 +69,10 @@ Controle BT ─► dongle USB ─► transporte USB ─► HCI ─► L2CAP ─�
     `CREATE_SUSPENDED = 0x4` do `winbase.h` não vale em `ExCreateThread`),
     ajusta `XSetThreadProcessor(h, 5)` + `SetThreadPriority(h, THREAD_PRIORITY_HIGHEST)`,
     monta os links simbólicos (`\System??\btpadhdd:` e `\??\btpadhdd:`), gerencia a
-    trava `boot.lock`/`disabled`, registra o USB, gerencia os gatilhos de
-    pareamento (`pairing_tick`), dispara notificações (`notify_tick` com fila
-    assíncrona via `XamTaskSchedule`) e roda o loop de 2 ms.
+    trava `boot.lock`/`disabled`, registra o USB, gerencia os atalhos no controle
+    (`pairing_tick` com `LB + RB + Back` e `trig_mode_tick` com `LB + RB + Start`),
+    dispara notificações (`notify_tick` com fila assíncrona via `XamTaskSchedule`)
+    e roda o loop de 2 ms.
   - `xinput_hook.c`: desvios de prólogo (`mflr r12; bl __savegprlr_N; stwu ...`)
     com trampolim único (evitando fusão do `/OPT:ICF`), seqlock para publicação
     de estado, leitura de porta atribuída (`xh_user`) e leitura de controles
@@ -74,9 +80,10 @@ Controle BT ─► dongle USB ─► transporte USB ─► HCI ─► L2CAP ─�
     a porta de um controle original.
   - `vpad.c`: vincula controles ao `xam` com handle nibble `6` (`0x60000000|i`),
     guarda o jogador devolvido (`vp_player` / `vp_has_user`), intercepta os
-    thunks `XInputd*` do `xam`, monitora e retoma thunks sobrescritos por outros
-    plugins (`guia360.xex`) e dispara `SysReq` ao pressionar ou segurar o botão
-    Home (`0x0400`).
+    thunks `XInputd*` do `xam` (incluindo `vp_write_state` e `vp_ff_rumble`
+    para vibração via `vp_take_rumble`), monitora e retoma thunks sobrescritos
+    por outros plugins (`guia360.xex`) e dispara `SysReq` ao pressionar ou
+    segurar o botão Home (`0x0400`).
 
 ---
 
@@ -232,9 +239,9 @@ Detalhes críticos confirmados no hardware:
 1. **ID estável por endereço Bluetooth no `vpad.c`:** trocar `0xB7B70000 | slot` por um ID de
    32 bits único derivado do `bdaddr` do controle (ex.: hash/4 bytes inferiores) para garantir
    que o mesmo controle recupere o mesmo jogador mesmo conectando em ordem diferente.
-2. **Saída completa pelo controle virtual (`vpad.c`):** repassar `WriteState` / `FFSetRumble`
-   e `SetRingOfLight` dos handles `0x6000000n` diretamente ao slot do controle Bluetooth (cor
-   da barra do DS4 alinhada ao anel do jogador e vibração sem depender apenas de `xinput_hook`).
+2. **Luz do anel pelo controle virtual (`vpad.c`):** repassar `SetRingOfLight` dos
+   handles `0x6000000n` para alinhar LEDs/cor caso o jogador mude dinamicamente
+   (vibração via `WriteState` / `FFSetRumble` já está implementada).
 3. **Limpeza de diagnóstico:** reduzir logs periódicos de `vpad` em uso normal (mantendo
    erros, conexões e alertas de `dt >= 1500 ms`).
 4. **Compatibilidade multi-kernel / resolução dinâmica:** se houver demanda além do retail

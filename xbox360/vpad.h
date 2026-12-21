@@ -27,5 +27,7 @@ unsigned vp_tick(vp_log_fn log);
 int      vp_player(int slot);
 /* 1 se o usuario (0 a 3) pertence a algum controle virtual vinculado. */
 int      vp_has_user(int user);
+/* Vibracao pedida pelo sistema/jogo ao controle virtual no slot. 1 = mudou. */
+int      vp_take_rumble(int slot, uint8_t *strong, uint8_t *weak);
 
 #endif

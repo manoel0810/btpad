@@ -6,5 +6,6 @@ xbox360/build/
 *.xex
 # copiada do MSYS2 pelo Makefile
 *.dll
-# chaves de pareamento dos controles (segredo, especifico deste PC)
+# chaves de pareamento dos controles (segredo, especifico deste PC/console)
 linkkeys.bin
+keys.bin

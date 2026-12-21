@@ -141,6 +141,16 @@ void btpad_set_rumble(int slot, uint8_t left_strong, uint8_t right_weak)
     }
 }
 
+void btpad_set_trig_max(int max_on_touch)
+{
+    g_bt.trig_max = max_on_touch ? 1 : 0;
+}
+
+int btpad_get_trig_max(void)
+{
+    return g_bt.trig_max;
+}
+
 void btpad_tick(void)
 {
     uint32_t now = g_bt.plat.now_ms(g_bt.plat.ctx);
