@@ -131,6 +131,8 @@ e só vale neste PC, por isso está no `.gitignore`.
 | `core/ds4.c` | Driver DualShock 4 |
 | `pc/main.c` | Versão para PC: transporte libusb, chaves em arquivo, linha de estado |
 | `pc/usbdesc.c` | Ferramenta para ler descritores USB (estudo de controles com fio) |
+| `xbox360/usbd.h` | API USB do kernel (`Usbd*`), levantada por engenharia reversa do kernel 17559 |
+| `xbox360/usb_transport.c` | Transporte USB do console: driver para o dongle (`E0/01/01`) sobre os `Usbd*` (compila com o XDK; não testado no console) |
 | `xbox360/plugin_esboco.c` | Esboço do plugin do console (fases 2 e 3; ainda não compila) |
 | `PLANO.md` | Plano, decisões e engenharia reversa do Xbox 360 |
 

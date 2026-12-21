@@ -71,10 +71,14 @@ static __inline USHORT UsbLe16(USHORT v) { return (USHORT)((v >> 8) | (v << 8));
 /* Objetos opacos do kernel.                                           */
 /* ------------------------------------------------------------------ */
 
-/* Dispositivo (na pratica, a interface) entregue ao AddDevice. Opaco. [ok]
- * Por dentro: +4 = driver dono, +8 (bits 0-1) = indice do controlador USB,
- * +0xA = endereco USB, +0xB (bits 0-2) = tipo do no. */
-typedef struct _USBD_DEVICE USBD_DEVICE, *PUSBD_DEVICE;
+/* Dispositivo (na pratica, a interface) entregue ao AddDevice. [ok]
+ * Por dentro: +0 = CONTEXTO DO DRIVER (o armazenamento grava o seu objeto
+ * ali no AddDevice e o Wgc o le no RemoveDevice), +4 = driver dono,
+ * +8 (bits 0-1) = indice do controlador USB, +0xA = endereco USB,
+ * +0xB (bits 0-2) = tipo do no. O resto e opaco. */
+typedef struct _USBD_DEVICE {
+    PVOID DriverContext;             /* +0x00 [ok] livre para o driver */
+} USBD_DEVICE, *PUSBD_DEVICE;
 
 /* Endpoint aberto: objeto de 16 bytes numa tabela do controlador. Opaco. [ok] */
 typedef struct _USBD_ENDPOINT USBD_ENDPOINT, *PUSBD_ENDPOINT;
@@ -84,21 +88,23 @@ typedef struct _USBD_ENDPOINT USBD_ENDPOINT, *PUSBD_ENDPOINT;
 /* Layout visto no Wgc (controle e interrupcao) e no armazenamento     */
 /* (controle e bulk). Tamanho minimo 0x28; reservar mais nao faz mal.  */
 /* Deve continuar valido ate a rotina de conclusao ser chamada.        */
+/* Nao ha campo de contexto: os drivers do kernel embutem a URB na sua */
+/* propria estrutura e acham o dono subtraindo o offset na conclusao.  */
 /* ------------------------------------------------------------------ */
 
 struct _USBD_URB;
 typedef VOID (*PUSBD_COMPLETION)(struct _USBD_URB *Urb, NTSTATUS Status);
 
 typedef struct _USBD_URB {
-    ULONG            Reserved00;     /* +0x00 [?] nao escrito pelos drivers antes de enviar */
+    ULONG            Reserved00;     /* +0x00 [?] nao usado pelo kernel (o Wgc guarda dado seu ali) */
     PUSBD_COMPLETION Completion;     /* +0x04 [ok] chamada ao terminar (provavelmente em DPC) */
-    PVOID            Context;        /* +0x08 [ok] livre para o driver */
+    PUSBD_ENDPOINT   Endpoint;       /* +0x08 [ok] endpoint de destino (o padrao, para control) */
     ULONG            Reserved0C;     /* +0x0C [?] */
     UCHAR            Flags;          /* +0x10 [?] o Wgc poe 1 na leitura por interrupcao;
                                         provavel "aceita pacote curto". Zero no control. */
     UCHAR            Pending;        /* +0x11 [ok] zerado pelo UsbdQueueAsyncTransfer */
     UCHAR            HcIndex;        /* +0x12 [ok] preenchido pelo kernel */
-    UCHAR            EpIndex;        /* +0x13 [ok] preenchido pelo kernel */
+    UCHAR            DevIndex;       /* +0x13 [ok] preenchido pelo kernel */
     PVOID            Buffer;         /* +0x14 [ok] endereco virtual (o Wgc usa memoria comum do kernel) */
     ULONG            Length;         /* +0x18 [ok] bytes pedidos */
     ULONG            Actual;         /* +0x1C [ok] bytes transferidos (lido na conclusao) */
@@ -127,8 +133,9 @@ typedef BOOL (*PUSBD_MATCH)(const USB_INTERFACE_DESCRIPTOR *Interface,
  * DPC: nao bloquear. [ok/?] */
 typedef VOID (*PUSBD_ADD_DEVICE)(PUSBD_DEVICE Device);
 
-/* Chamado quando o dispositivo sai. Deve terminar com
- * UsbdRemoveDeviceComplete(dev) depois de fechar os endpoints. [?] */
+/* Chamado quando o dispositivo sai. Fecha os endpoints em cadeia
+ * (UsbdQueueCloseEndpoint ... UsbdQueueCloseDefaultEndpoint) e, na ultima
+ * conclusao, chama UsbdRemoveDeviceComplete(dev). [ok] */
 typedef VOID (*PUSBD_REMOVE_DEVICE)(PUSBD_DEVICE Device);
 
 /* Opcional (o Usbd testa se e nao nulo): chamado com (dev, 1, &config)
@@ -159,7 +166,8 @@ VOID     UsbdUnregisterDriverObject(PUSBD_DRIVER_OBJECT Driver);
 
 /* 0x2E4 @0x800D69D8. Status 0 = aceito. [ok] */
 VOID     UsbdAddDeviceComplete(PUSBD_DEVICE Device, NTSTATUS Status);
-/* 0x2EF @0x800D80E8 [?] assinatura */
+/* 0x2EF @0x800D80E8. Chamado no fim da cadeia de fechamento dos
+ * endpoints, depois do RemoveDevice. [ok] */
 VOID     UsbdRemoveDeviceComplete(PUSBD_DEVICE Device);
 
 /* Os drivers internos pegam o descritor de interface com 0x800D8500(dev),
@@ -184,19 +192,22 @@ NTSTATUS UsbdOpenDefaultEndpoint(PUSBD_DEVICE Device, PUSBD_ENDPOINT *Endpoint);
 NTSTATUS UsbdOpenEndpoint(PUSBD_DEVICE Device, ULONG Type, UCHAR EndpointAddress,
                           ULONG MaxPacket, ULONG Interval, PUSBD_ENDPOINT *Endpoint);
 
-/* 0x2EC @0x800D8278. Control (endpoint padrao, com Setup), bulk ou
- * interrupt, conforme o endpoint. [ok] */
-VOID     UsbdQueueAsyncTransfer(PUSBD_ENDPOINT Endpoint, PUSBD_URB Urb);
+/* 0x2EC @0x800D8278. O 1o argumento e o DISPOSITIVO; o endpoint vai em
+ * Urb->Endpoint. Control (endpoint padrao, com Setup), bulk ou interrupt,
+ * conforme o endpoint. [ok] (Wgc e armazenamento passam o dispositivo) */
+VOID     UsbdQueueAsyncTransfer(PUSBD_DEVICE Device, PUSBD_URB Urb);
 /* 0x2E5 @0x800D82E8. A conclusao vem com STATUS_CANCELLED. [ok] */
 VOID     UsbdCancelAsyncTransfer(PUSBD_URB Urb);
 
-/* 0x2ED @0x800D81F8 / 0x2EE @0x800D8238: fecham o endpoint de forma
- * assincrona usando uma URB (o kernel grava o EpIndex nela). [ok/?] */
-VOID     UsbdQueueCloseDefaultEndpoint(PUSBD_ENDPOINT Endpoint, PUSBD_URB Urb);
-VOID     UsbdQueueCloseEndpoint(PUSBD_ENDPOINT Endpoint, PUSBD_URB Urb);
+/* 0x2ED @0x800D81F8 / 0x2EE @0x800D8238: fecham um endpoint de forma
+ * assincrona. O endpoint vai em Urb->Endpoint; a conclusao da URB avisa
+ * que fechou. O Wgc e o armazenamento encadeiam: a conclusao fecha o
+ * proximo endpoint e, no fim, chama UsbdRemoveDeviceComplete. [ok] */
+VOID     UsbdQueueCloseDefaultEndpoint(PUSBD_DEVICE Device, PUSBD_URB Urb);
+VOID     UsbdQueueCloseEndpoint(PUSBD_DEVICE Device, PUSBD_URB Urb);
 
 /* 0x37C @0x800D81C8: limpa o STALL de um endpoint [?] assinatura */
-VOID     UsbdResetEndpoint(PUSBD_ENDPOINT Endpoint, PUSBD_URB Urb);
+VOID     UsbdResetEndpoint(PUSBD_DEVICE Device, PUSBD_URB Urb);
 /* 0x2F6 @0x800D8B58: o Wgc chama depois de erros repetidos [ok] */
 VOID     UsbdResetDevice(PUSBD_DEVICE Device);
 

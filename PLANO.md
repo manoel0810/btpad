@@ -189,16 +189,42 @@ Tudo que depende da plataforma passa por `btpad_platform_t`.
     callback opcional. O AddDevice chama `UsbdAddDeviceComplete(dev, 0)` e abre os endpoints.
   - **Endpoints:** `UsbdOpenDefaultEndpoint(dev, &ep)`;
     `UsbdOpenEndpoint(dev, tipo 2/3, bEndpointAddress, maxpacket nativo, bInterval, &ep)`.
-  - **URB** (≥ 0x28 bytes): `+0x04` conclusão `(urb, status)`, `+0x08` contexto, `+0x10`
-    flags (1 no interrupt IN do Wgc), `+0x14` buffer, `+0x18` tamanho, `+0x1C` bytes
-    transferidos, `+0x20` setup packet (little-endian). Cancelada = `0xC0000120`.
+  - **URB** (≥ 0x28 bytes): `+0x04` conclusão `(urb, status)`, `+0x08` **endpoint de
+    destino** (corrigido depois: não é contexto), `+0x10` flags (1 no interrupt IN do Wgc),
+    `+0x14` buffer, `+0x18` tamanho, `+0x1C` bytes transferidos, `+0x20` setup packet
+    (little-endian). Cancelada = `0xC0000120`. A URB não tem contexto: os drivers a embutem
+    na própria estrutura.
+  - **Correção (21/12/2026, ao estudar a remoção):** `UsbdQueueAsyncTransfer(dispositivo, urb)`
+    e `UsbdQueueClose[Default]Endpoint(dispositivo, urb)` recebem o **dispositivo**, com o
+    endpoint em `urb+0x08`; o `+0` do dispositivo é o **contexto do driver**. Na remoção, o Wgc
+    e o armazenamento fecham os endpoints em cadeia (cada conclusão fecha o próximo; o padrão
+    por último) e terminam com `UsbdRemoveDeviceComplete(dev)`.
   - Marcados `[?]` no header: `Flags` do objeto e da URB, `RemoveDeviceComplete`, o callback
     `+0x18` e as funções de timer.
-- **Próximo passo:** o transporte em si (`xbox360/usb_transport.c`): Match para `E0/01/01`
-  interface 0, AddDevice abrindo os 4 endpoints, URBs sempre pendentes de interrupt IN e bulk
-  IN, fila entre a DPC de conclusão e a thread da pilha, e envio de comandos (control
-  `0x20/0x00`) e ACL (bulk OUT). Fica só compilando com o XDK até o teste no console, que só
-  acontece com a liberação do usuário.
+- [x] **Transporte escrito (21/12/2026): `xbox360/usb_transport.c` + `.h`.**
+  - `Match`: interface 0 com classe `E0/01/01`, um dongle por vez (a interface 1, SCO, fica
+    sem dono).
+  - `AddDevice`: confere os 3 endpoints, `UsbdAddDeviceComplete(dev, 0)`, abre o padrão, o
+    interrupt IN (eventos) e os bulk IN/OUT (ACL), e deixa 1 URB de eventos (64 B) e 2 de ACL
+    (1024 B) sempre na fila, reenviadas na conclusão.
+  - Conclusões (DPC) só copiam os bytes para uma fila circular de 16 KB; a thread do plugin
+    chama `bt_usb_poll()`, que entrega a fila a `btpad_usb_event_in`/`btpad_usb_acl_in` e envia
+    a fila de saída: comandos HCI por control `0x20/0x00` no endpoint padrão, ACL pelo bulk OUT,
+    uma URB de cada tipo por vez, na ordem.
+  - `RemoveDevice`: cancela as URBs e fecha os endpoints em cadeia, como o Wgc; a última
+    conclusão chama `UsbdRemoveDeviceComplete`. `bt_usb_generation()` muda a cada dongle novo,
+    para o plugin reiniciar a pilha.
+  - Buffers e URBs em `XPhysicalAlloc`. Envio pela thread com o IRQL elevado a DPC
+    (`KeRaiseIrqlToDpcLevel`), já que os drivers do kernel enviam de DPC.
+  - **Compila e linka com o XDK:** núcleo inteiro + transporte, sem avisos em `/W3`, e um
+    stub de DLL linkado contra `xboxkrnl.lib`/`xapilib.lib` (todos os `Usbd*` resolvem).
+  - A confirmar no console (`[?]` no código): `Flags` da URB, cache dos buffers de DMA,
+    envio com IRQL elevado, cancelar antes de fechar e o `Flags` do objeto de driver.
+- **Próximo passo:** o plugin em si (`xbox360/plugin.c`, sucessor do `plugin_esboco.c`):
+  `DllMain` cria a thread; a thread chama `bt_usb_init`, reinicia a pilha a cada geração nova,
+  roda `bt_usb_poll` + `btpad_tick` a cada 1-2 ms, guarda as chaves em `Hdd:\btpad\keys.bin` e
+  escreve um log em arquivo (a fase 2 fica pronta quando o log mostrar os botões de um DS4).
+  O teste no console só acontece com a liberação do usuário.
 - Implementar `usbd_send_cmd`, `usbd_send_acl` e as leituras sempre pendentes.
 - Guardar as chaves de pareamento no HD.
 - **Pronto quando:** o console pareia um DS4 e registra no log os botões apertados.
