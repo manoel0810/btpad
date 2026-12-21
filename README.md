@@ -133,7 +133,8 @@ e só vale neste PC, por isso está no `.gitignore`.
 | `pc/usbdesc.c` | Ferramenta para ler descritores USB (estudo de controles com fio) |
 | `xbox360/usbd.h` | API USB do kernel (`Usbd*`), levantada por engenharia reversa do kernel 17559 |
 | `xbox360/usb_transport.c` | Transporte USB do console: driver para o dongle (`E0/01/01`) sobre os `Usbd*` (compila com o XDK; não testado no console) |
-| `xbox360/plugin_esboco.c` | Esboço do plugin do console (fases 2 e 3; ainda não compila) |
+| `xbox360/plugin.c` | Plugin do console (fase 2): thread da pilha, chaves e log no HD e trava de segurança que o desliga se uma inicialização der errado (`build_plugin.bat` gera o `btpad.xex`; não testado no console) |
+| `xbox360/plugin_esboco.c` | Esboço antigo, mantido pelo rascunho do hook da fase 3 |
 | `PLANO.md` | Plano, decisões e engenharia reversa do Xbox 360 |
 
 ---

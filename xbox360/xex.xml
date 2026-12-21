@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<xex>
+  <format>
+    <compressed/>
+  </format>
+  <mediatypes>
+    <allpackages/>
+  </mediatypes>
+  <sysdll/>
+  <!-- Diferente do UsbdMultiPatch (0x91DF0000), para os dois conviverem. -->
+  <baseaddr addr="0x91E40000"/>
+</xex>

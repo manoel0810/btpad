@@ -1,6 +1,9 @@
 # binarios gerados pelo build
 *.exe
 *.o
+# build do plugin do console (XDK)
+xbox360/build/
+*.xex
 # copiada do MSYS2 pelo Makefile
 *.dll
 # chaves de pareamento dos controles (segredo, especifico deste PC)

@@ -220,11 +220,42 @@ Tudo que depende da plataforma passa por `btpad_platform_t`.
     stub de DLL linkado contra `xboxkrnl.lib`/`xapilib.lib` (todos os `Usbd*` resolvem).
   - A confirmar no console (`[?]` no código): `Flags` da URB, cache dos buffers de DMA,
     envio com IRQL elevado, cancelar antes de fechar e o `Flags` do objeto de driver.
-- **Próximo passo:** o plugin em si (`xbox360/plugin.c`, sucessor do `plugin_esboco.c`):
-  `DllMain` cria a thread; a thread chama `bt_usb_init`, reinicia a pilha a cada geração nova,
-  roda `bt_usb_poll` + `btpad_tick` a cada 1-2 ms, guarda as chaves em `Hdd:\btpad\keys.bin` e
-  escreve um log em arquivo (a fase 2 fica pronta quando o log mostrar os botões de um DS4).
-  O teste no console só acontece com a liberação do usuário.
+- [x] **Plugin escrito (21/12/2026): `xbox360/plugin.c`**, com `build_plugin.bat` e `xex.xml`
+  (base `0x91E40000`, diferente da do UsbdMultiPatch, `0x91DF0000`, para os dois conviverem).
+  **Gera `xbox360/btpad.xex` (36 KB) com o XDK.** O `DllMain` só cria a thread; a thread monta
+  o link `btpadhdd:` → `\Device\Harddisk0\Partition1`, espera o HD, abre o log, confere a
+  trava, registra o driver USB, reinicia a pilha a cada dongle novo, roda `bt_usb_poll` +
+  `btpad_tick` a cada 2 ms e registra no log os controles e cada mudança de botões (o objetivo
+  da fase 2). Chaves em `Hdd:\btpad\keys.bin` (mesmo formato do `linkkeys.bin` do PC), log em
+  `Hdd:\btpad\btpad.log` (recriado a cada inicialização, com flush a cada linha para sobreviver
+  a um travamento) e estatísticas do USB a cada 30 s.
+- **TRAVA DE SEGURANÇA** (pedida pelo usuário: o console nunca pode ficar preso tentando
+  carregar o plugin, o que obrigaria a tirar o HD para editar o `launch.ini`):
+  - `Hdd:\btpad\disabled` existe → o plugin fica carregado, mas **inerte** nessa inicialização.
+  - `Hdd:\btpad\boot.lock` existe ao ligar → a inicialização anterior travou ou caiu num
+    **trecho de risco**. O plugin cria `disabled` (com o motivo dentro), apaga o `boot.lock` e
+    fica inerte. Ou seja: **no máximo uma inicialização ruim**, nunca um ciclo.
+  - Trechos de risco (com o `boot.lock` gravado e com flush **antes** da parte arriscada): do
+    início até 60 s depois de registrar o driver USB, 60 s depois de cada dongle conectado e
+    30 s depois de cada controle conectado. Passado o trecho sem problema, o `boot.lock` é
+    apagado. Se não conseguir gravar a trava, o plugin não roda.
+  - Exceção na thread (a thread inteira está num `__try`, inclusive o que vem antes da trava):
+    cria `disabled` com o código da exceção e para.
+  - Sem HD: o plugin fica inerte (sem trava não há plugin).
+  - **Para religar:** apagar `Hdd:\btpad\disabled` por FTP ou por um gerenciador de arquivos.
+    Como o plugin fica inerte, o console inicia normalmente para isso.
+  - **Limite conhecido:** um travamento fora dos trechos de risco (por exemplo, minutos depois,
+    com o controle já em uso) não é pego pela trava. Desligar o console numa inicialização
+    normal dentro dos primeiros 60 s também desliga o plugin (basta apagar o `disabled`).
+- **Primeiro teste no console (só com a liberação do usuário):**
+  1. Copiar `btpad.xex` para o HD e adicioná-lo como plugin no `launch.ini` do Dashlaunch.
+  2. Ligar **sem** o dongle: o `btpad.log` deve mostrar "driver USB registrado" e, 60 s
+     depois, "trava liberada". Isso testa o carregamento e o registro do driver sozinhos.
+  3. Plugar o dongle: "dongle conectado", a inicialização do HCI ("Dongle pronto") e as
+     estatísticas do USB com eventos chegando.
+  4. Ligar um controle já pareado no PC: copiar o `linkkeys.bin` do PC para
+     `Hdd:\btpad\keys.bin` antes, e o log deve mostrar "pronto como jogador 1" e as linhas
+     `P1 btn=...` mudando. **Isso fecha a fase 2.**
 - Implementar `usbd_send_cmd`, `usbd_send_acl` e as leituras sempre pendentes.
 - Guardar as chaves de pareamento no HD.
 - **Pronto quando:** o console pareia um DS4 e registra no log os botões apertados.
