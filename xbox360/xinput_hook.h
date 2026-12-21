@@ -31,4 +31,12 @@ void xh_assign_tick(xh_log_fn log);
  * mudou desde a ultima chamada. */
 int  xh_take_rumble(int slot, uint8_t *strong, uint8_t *weak);
 
+/* Fase 4: le o estado publicado (qualquer thread). 1 = conectado. */
+int  xh_read(int slot, btpad_state_t *out);
+/* Fase 4: slots ligados ao xam pelo controle virtual (bit n = slot n) nao
+ * recebem porta pela fase 3. */
+void xh_set_external(unsigned mask);
+/* Torna visivel uma palavra de codigo recem-gravada. */
+void xh_flush_word(void *p);
+
 #endif

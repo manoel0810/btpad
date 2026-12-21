@@ -137,6 +137,7 @@ static int           g_conn[BTPAD_MAX_PADS];                       /* copia da t
 static volatile LONG g_rumble[BTPAD_MAX_PADS];                     /* forte<<8 | fraca */
 static LONG          g_rumble_seen[BTPAD_MAX_PADS];
 
+static unsigned      g_external;                                   /* slots da fase 4 */
 static get_state_fn  g_orig_get;
 static get_caps_fn   g_orig_caps;
 static set_state_fn  g_orig_set;
@@ -261,6 +262,14 @@ void xh_assign_tick(xh_log_fn log)
     DWORD u;
     if (!g_orig_get) return;
     for (i = 0; i < BTPAD_MAX_PADS; i++) {
+        if (g_external & (1u << i)) {          /* ligado ao xam pela fase 4 */
+            if (g_user[i] >= 0) {
+                log("controle Bluetooth %d: porta %ld da fase 3 liberada (fase 4 assumiu)\n",
+                    i + 1, g_user[i] + 1);
+                g_user[i] = -1;
+            }
+            continue;
+        }
         if (!g_conn[i]) {
             if (g_user[i] >= 0) {
                 log("controle Bluetooth %d saiu da porta %ld\n", i + 1, g_user[i] + 1);
@@ -282,6 +291,11 @@ void xh_assign_tick(xh_log_fn log)
         }
     }
 }
+
+int  xh_read(int slot, btpad_state_t *out) { return read_pub(slot, out); }
+void xh_flush_word(void *p) { flush_word(p); }
+
+void xh_set_external(unsigned mask) { g_external = mask; }
 
 int xh_take_rumble(int slot, uint8_t *strong, uint8_t *weak)
 {

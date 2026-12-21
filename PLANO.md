@@ -293,6 +293,22 @@ Tudo que depende da plataforma passa por `btpad_platform_t`.
   dashboard, sem erros nem travamento. **Falta o botão Home/Guide:** ele não passa pelo
   `XamInputGetState`; o sistema detecta o Guide por outro caminho interno do xam (próximo
   estudo, ou fase 4).
+- **Estudo do Guide (21/12/2026, offline, sem conclusão ainda):**
+  - No xam, só duas funções chamam o `XInputdReadState`: o `XamInputGetState` e
+    `0x816F28A8`, que só mede inatividade (sticks perto do centro, gatilhos ≤ 0x40) para o
+    descanso de tela. Nenhuma das duas trata o Guide.
+  - **`DrvSetSysReqCallback` (kernel `0x8012BA58`, guardado em `0x80189EAC`; conferido ao vivo)**: o xam registra
+    `0x816F09E8`. O kernel o chama por `0x8012BB88(handle, tipo, apertado)`; o Wgc chama
+    `(0x20000000|slot, 0, 1)` e, depois de um timer de 2 s, `(…, 0, 0)`. No xam,
+    `0x816F06E8` converte handle → usuário (`0x816D8AA8`; tipo `0xFF` = qualquer) e
+    `0x816F0368` guarda tudo e acorda uma thread. Essa thread (`0x816F0410`) chama
+    `XInputdGetDeviceStats(handle)` (sem dispositivo de verdade: `0x48F`, nada acontece) e
+    abre uma caixa com 2 ou 3 opções (3 quando o handle é `0x10000000`, o sem fio). **Isto é
+    o "segurar o Guide → desligar controle/console", não o Guide curto.**
+  - Conclusão parcial: os dois caminhos vistos exigem um **handle de dispositivo de verdade
+    no kernel**. O Guide curto (abrir o menu do Guide, que é o `hud.xex`) ainda não foi
+    localizado; o mais provável é que dependa do mesmo vínculo handle ↔ usuário, ou seja, da
+    fase 4.
 - [x] **Escrito (21/12/2026): `xbox360/xinput_hook.c`.**
   Lido no `xam_unpacked` (17559), offline:
   - `0x191` = `0x816F14E8` **XamInputGetState(user, flags, XINPUT_STATE\*)**: zera os 16
@@ -317,6 +333,80 @@ Tudo que depende da plataforma passa por `btpad_platform_t`.
 - **Pronto quando:** um jogo comercial funciona com DS4, junto com controles originais.
 
 ### Fase 4: controle virtual de verdade
+- **Motivo confirmado pelo usuário (21/12/2026):** com o UsbdMultiPatch, controles com fio de
+  terceiros (caminho Wgc) têm o botão Home funcionando. Ou seja, o Guide vem junto com um
+  handle de verdade ligado a um jogador.
+- **Estudo (21/12/2026, offline + leituras XBDM):**
+  - **Leitura de estado do Wgc:** `XInputdReadState(handle, &pacote, &gamepad, …)` (kernel
+    `0x800F6C20`) despacha pelo nibble alto do handle: `1` = sem fio (`0x800EE380`), `2` = Wgc
+    USB (`0x800FA090`), `3` (`0x800F8210`), `5` (`0x800F67F0`); **qualquer outro devolve
+    `0xC0000001` limpo**. O do Wgc pega o slot `0x801A9500 + idx*0x148` (idx < 7), trava em
+    `slot+4`, copia 64 bytes do relatório USB atual (`slot+0xD4`/`+0xD8`, alternados pelo byte
+    `slot+0xAA`), pacote em `slot+0xB0`, e converte o relatório do 360 com fio (botões em +2,
+    gatilhos +4/+5, sticks +6..+0xC, little-endian). Os outros exports `XInputd*` têm o mesmo
+    despacho por nibble.
+  - **Vínculo com o jogador:** callback do `DrvSetUserBindingCallback`, guardado em
+    `0x80189EB0` = **xam `0x816D9060`** (lido ao vivo). O Wgc liga com
+    `(id, 0x20000000|slot, 0, 0, &jogador)` (`0x800F9298`; o byte devolvido vira a luz do
+    anel) e desliga com `(0, handle, 0, 1, NULL)` (`0x800F9ED4`). No xam (`0x816D8CD8`), só os
+    nibbles `4` e `7` têm tratamento especial.
+  - **SysReq** (segurar o Guide) em `0x80189EAC` = xam `0x816F09E8` (lido ao vivo).
+  - **Outro plugin já desvia o `XInputdReadState`:** o thunk do xam em `0x81A73044` está
+    reescrito ao vivo para `0x91A13830`, dentro do `guia360.xex` (carregado em `0x91A00000`), que
+    chama o original por um ponteiro. Ou seja, reescrever os thunks de import do xam funciona
+    no console, e o btpad precisa encadear com esse plugin, não sobrescrevê-lo.
+- **Desenho proposto (a testar):** um **handle virtual com nibble `6`** por controle Bluetooth
+  (`0x60000000|n`). O kernel recusa esse nibble de forma limpa em todo `XInputd*`, então um
+  chamador que o btpad não cubra recebe erro, não um travamento. O btpad:
+  1. reescreve os thunks de import `XInputd*` do xam (ReadState, GetCapabilities, WriteState,
+     GetDeviceStats, SetRingOfLight, …) para os seus desvios, que respondem pelos handles
+     nibble 6 e repassam o resto para o destino anterior do thunk (encadeando com o guia360);
+  2. liga cada controle ao xam pelo callback de vínculo (`id` único e estável por controle,
+     por exemplo derivado do endereço Bluetooth) e desliga quando ele sai;
+  3. aposenta os desvios da fase 3 (o `XamInputGetState` do jogador passa a achar o handle e
+     chegar ao `XInputdReadState` desviado);
+  4. depois: luz do anel → cor da barra do DS4, vibração, e o Guide (que deve funcionar
+     sozinho se o sistema ler o bit `0x0400` pelo handle).
+  **Primeiro experimento:** só ligar um handle virtual e desviar o thunk do `ReadState`, com o
+  log mostrando o jogador devolvido pelo xam.
+- [x] **Experimento escrito (21/12/2026): `xbox360/vpad.c`, ainda não testado no console.**
+  Reescreve os thunks do xam `0x81A73044` (ReadState) e `0x81A73034` (GetCapabilities),
+  conferindo o formato `lis/addi|ori/mtctr/bctr` e guardando o destino anterior (o guia360, no
+  caso do ReadState) para repassar o que não for nibble 6. Ao conectar, liga o controle pelo
+  ponteiro de `0x80189EB0` com `(0xB7B70000|slot, 0x6000000|slot, 0, 0, &jogador)` e loga o
+  jogador; ao sair, desliga com `(0, handle, 0, 1, NULL)`. O GetCapabilities responde como o
+  do Wgc (tipo gamepad, VID/PID `054C:09CC`, id). Um controle ligado deixa de receber porta
+  pela fase 3 (`xh_set_external`). `Hdd:\btpad\novpad` desliga só a fase 4; estágio 10 do
+  `BTPD` = instalando. Pendências conhecidas: o id ainda é por slot (não pelo endereço
+  Bluetooth), sem vibração, luz do anel e `GetDeviceStats` pelo caminho novo.
+- **1º teste no console (21/12/2026):** os dois thunks foram desviados e o xam **aceitou o
+  vínculo: jogador 2** (o 1 é o controle original). Mas o controle ficou mudo: o guia360
+  regravou o thunk do ReadState **depois** do btpad (ao vivo: `0x81A73044` → `0x91A13830`), e o
+  desvio dele chama o kernel direto (original guardado em `0x91A566E0` = `0x800F6C20`), que
+  recusa o nibble 6. O GetCapabilities continuou no btpad. **Correção:** a cada volta o btpad
+  confere os thunks e, se outro plugin os regravou, se reinstala na frente, repassando para
+  ele (sem laço, porque o guia360 chama o kernel por endereço fixo). Log:
+  "thunk ReadState foi regravado por outro plugin; retomando".
+- **2º teste (21/12/2026):** retomada funcionou (o guia360 regravou aos ~15 s), controle
+  responde como jogador 2. Home ainda mudo, porque ninguém avisava o xam.
+- **Como o Wgc avisa o Home** (kernel `0x800F94A0..0x800F95B0` e timer `0x800F8DA8`): bit
+  `0x0400` apertou → arma timer de 2 s; soltou antes → cancela e chama o SysReq
+  (`0x8012BB88` → ponteiro em `0x80189EAC`) com `(handle, 0, 0)`; o timer venceu → `(handle,
+  0, 1)` (segurar = aviso de desligar). O xam (`0x816F06E8` → `0x816F0368` → worker
+  `0x816F0410`) chama então `XInputdGetDeviceStats(handle, 0, stats, &flag)` (thunk
+  `0x81A73014`, kernel `0x800F6D50` → Wgc `0x800FA370`); se falhar, desiste com `0x48F`.
+  Estrutura do Wgc (0x1C bytes): `+0` estado, `+4` = 4, `+8` = 3, `+0xC` = barramento
+  (`0x20000000` com fio; o xam compara com `0x10000000` para escolher as opções), `+0x10`.
+- **Correção:** o btpad repete essa lógica do Home no seu laço e chama o SysReq com o handle
+  virtual, e desvia também o thunk do `GetDeviceStats` (responde como com fio). Log: "Home
+  apertado (Guide)" / "Home segurado (desligar)".
+- **3º teste (21/12/2026):** Home e Home segurado abrem as telas certas, mas **com a tela do
+  Guide ou a de desligar aberta, nenhum botão responde.** O xam deve usar outro caminho
+  nessas telas. **Build de diagnóstico:** desvia também os outros thunks `XInputd*` do xam
+  (SetRingOfLight, Notify, PowerDownDevice, WriteState, SendStayAlive, RawState, Control,
+  FF*, GetDevicePid); para o handle virtual, as escritas devolvem 0 e o resto segue como
+  antes. O log resume a cada segundo quais chegam com o handle virtual, de onde (endereço
+  de retorno) e quando o ReadState para de chegar.
 - Registrar um dispositivo virtual no driver de controles do kernel (`Wgc*`:
   `WgcAddDevice`, `WgcBindToUser`, os mesmos que o UsbdSecPatch modifica).
 - Ganhos: botão Guide, luzes do anel, login de perfil e o dashboard tratam como

@@ -33,6 +33,7 @@
 #include "../core/btpad.h"
 #include "usb_transport.h"
 #include "xinput_hook.h"
+#include "vpad.h"
 
 /* ---------------- kernel (simbolos no xboxkrnl.lib/xapilib.lib) ---------------- */
 
@@ -61,7 +62,7 @@ ULONG DbgPrint(const char *fmt, ...);
 static const char *const k_links[] = { "\\System??\\btpadhdd:", "\\??\\btpadhdd:" };
 static const char *const k_roots[] = { "btpadhdd:", "Hdd:", "HDD:", "\\Device\\Harddisk0\\Partition1" };
 
-static char F_DIR[64], F_DISABLED[80], F_LOCK[80], F_LOG[80], F_KEYS[80], F_KEYS_PC[80], F_NOHOOK[80];
+static char F_DIR[64], F_DISABLED[80], F_LOCK[80], F_LOG[80], F_KEYS[80], F_KEYS_PC[80], F_NOHOOK[80], F_NOVPAD[80];
 
 /* Diagnostico em memoria, para ler pelo XBDM (getmem) quando nao houver log.
  * Comeca com "BTPD" para ser achado varrendo o modulo. */
@@ -84,6 +85,7 @@ typedef struct {
 #define DIAG_USB      7      /* driver USB registrado */
 #define DIAG_RESCAN   8      /* dentro do pedido de nova enumeracao */
 #define DIAG_HOOK     9      /* instalando o desvio de entrada (fase 3) */
+#define DIAG_VPAD     10     /* instalando o controle virtual (fase 4) */
 #define DIAG_NOHDD    90     /* desistiu: HD nao apareceu */
 #define DIAG_EXC      99     /* excecao */
 bt_diag_t g_btpad_diag = { { 'B', 'T', 'P', 'D' }, 0, { 0, 0 }, -1, 0, 0, 0, { 0 } };
@@ -289,7 +291,7 @@ static void run(void)
                               now_ms, core_log, NULL };
     unsigned long gen = 0;
     DWORD last_stats = 0, last_assign = 0;
-    int hooked = 0;
+    int hooked = 0, vpad = 0;
 
     keys_load_file();
     log_line("%d chave(s) de pareamento em %s\n", g_nkeys, F_KEYS);
@@ -331,6 +333,18 @@ static void run(void)
         log_line("desvio de entrada: %d de 3 funcoes\n", n);
     }
 
+    /* Fase 4 (experimento): controle virtual ligado ao jogador pelo xam.
+     * Precisa da fase 3 (que publica o estado). "novpad" desliga so esta. */
+    if (hooked) {
+        if (file_exists(F_NOVPAD)) {
+            log_line("%s existe: controle virtual (fase 4) desligado\n", F_NOVPAD);
+        } else {
+            g_btpad_diag.stage = DIAG_VPAD;
+            vpad = vp_install(log_line);
+            g_btpad_diag.stage = DIAG_USB;
+        }
+    }
+
     for (;;) {
         unsigned long g = bt_usb_generation();
         if (g != gen) {                       /* dongle novo: reinicia a pilha */
@@ -354,6 +368,7 @@ static void run(void)
                 xh_publish(i, c, &st);
                 if (c && xh_take_rumble(i, &strong, &weak)) btpad_set_rumble(i, strong, weak);
             }
+            if (vpad) xh_set_external(vp_tick(log_line));
             if (GetTickCount() - last_assign >= 250) {
                 last_assign = GetTickCount();
                 xh_assign_tick(log_line);
@@ -383,6 +398,7 @@ static void set_paths(const char *root)
     _snprintf(F_KEYS, sizeof(F_KEYS) - 1, "%s\\keys.bin", F_DIR);
     _snprintf(F_KEYS_PC, sizeof(F_KEYS_PC) - 1, "%s\\linkkeys.bin", F_DIR);
     _snprintf(F_NOHOOK, sizeof(F_NOHOOK) - 1, "%s\\nohook", F_DIR);
+    _snprintf(F_NOVPAD, sizeof(F_NOVPAD) - 1, "%s\\novpad", F_DIR);
 }
 
 static void make_links(void)
