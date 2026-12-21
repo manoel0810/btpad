@@ -19,6 +19,9 @@ extern "C" {
 int  bt_usb_init(void);
 /* Remove o registro (o dongle, se presente, continua aberto ate sair). */
 void bt_usb_shutdown(void);
+/* Reapresenta ao driver um dongle que ja estava plugado antes do registro
+ * (UsbdTitleDriverResetAllUnrecognizedPorts). 1 = varredura terminou. */
+int  bt_usb_rescan(unsigned long timeout_ms);
 
 /* Estado do dongle. A geracao muda a cada dongle novo: quando mudar, o
  * plugin deve reiniciar a pilha (btpad_init). */

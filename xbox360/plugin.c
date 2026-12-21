@@ -81,6 +81,7 @@ typedef struct {
 #define DIAG_GUARD    5      /* trava conferida: vai rodar */
 #define DIAG_INERT    6      /* trava mandou ficar inerte */
 #define DIAG_USB      7      /* driver USB registrado */
+#define DIAG_RESCAN   8      /* dentro do pedido de nova enumeracao */
 #define DIAG_NOHDD    90     /* desistiu: HD nao apareceu */
 #define DIAG_EXC      99     /* excecao */
 bt_diag_t g_btpad_diag = { { 'B', 'T', 'P', 'D' }, 0, { 0, 0 }, -1, 0, 0, 0, { 0 } };
@@ -301,6 +302,18 @@ static void run(void)
     g_usb_registered_guard = 1;
     g_btpad_diag.stage = DIAG_USB;
     log_line("driver USB registrado; esperando um dongle Bluetooth (classe E0/01/01)\n");
+
+    /* Dongle ja plugado ao ligar: foi enumerado antes do registro e ficou
+     * "nao reconhecido". Pede ao kernel para reapresenta-lo. */
+    Sleep(1500);                              /* o registro entra por DPC */
+    if (bt_usb_generation() == 0) {
+        int ok;
+        log_line("nenhum dongle ainda; pedindo ao kernel nova enumeracao das portas sem dono\n");
+        g_btpad_diag.stage = DIAG_RESCAN;
+        ok = bt_usb_rescan(10000);
+        g_btpad_diag.stage = DIAG_USB;
+        log_line("nova enumeracao: %s\n", ok ? "varredura terminou" : "sem resposta em 10 s");
+    }
 
     for (;;) {
         unsigned long g = bt_usb_generation();

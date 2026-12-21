@@ -371,6 +371,47 @@ int bt_usb_init(void)
     return 0;
 }
 
+/* Pede ao kernel que reapresente os dispositivos que ficaram sem dono. Um
+ * dongle ja plugado ao ligar e enumerado antes de o plugin registrar o
+ * driver; sem isto, ele so aparece se for replugado (visto no console).
+ * Chamado so pela thread, uma vez. Devolve 1 se o kernel terminou a
+ * varredura, 0 se nao terminou no prazo (o contexto fica reservado). */
+int bt_usb_rescan(unsigned long timeout_ms)
+{
+    static UCHAR *ctx;
+    volatile LONG *signal;
+    UCHAR *ev;
+    UCHAR irql;
+    DWORD t0;
+
+    if (ctx) return 0;                               /* so uma vez */
+    ctx = (UCHAR *)phys_alloc(USBD_TITLE_RESET_CTX_SIZE);
+    if (!ctx) return 0;
+    memset(ctx, 0, USBD_TITLE_RESET_CTX_SIZE);       /* sem drivers na lista: so as portas */
+
+    /* KEVENT de notificacao, montado a mao (DISPATCHER_HEADER: Type, Absolute,
+     * Size em ULONGs, Inserted, SignalState, WaitListHead vazia). */
+    ev = ctx + USBD_TITLE_RESET_EVENT_OFS;
+    ev[0] = 0;                                       /* NotificationEvent */
+    ev[2] = 4;
+    signal = (volatile LONG *)(ev + 4);
+    *signal = 0;
+    ((PVOID *)(ev + 8))[0] = ev + 8;
+    ((PVOID *)(ev + 8))[1] = ev + 8;
+    __lwsync();
+
+    irql = KeRaiseIrqlToDpcLevel();                  /* como o resto do Usbd [?] */
+    UsbdTitleDriverResetAllUnrecognizedPorts(ctx);
+    KfLowerIrql(irql);
+
+    t0 = GetTickCount();
+    while (*signal == 0) {
+        if (GetTickCount() - t0 > timeout_ms) return 0;
+        Sleep(20);
+    }
+    return 1;
+}
+
 void bt_usb_shutdown(void)
 {
     UsbdUnregisterDriverObject(&g_drv);

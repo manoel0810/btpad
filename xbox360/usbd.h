@@ -215,6 +215,23 @@ VOID     UsbdResetDevice(PUSBD_DEVICE Device);
  * dispositivo [ok]. 0x37A @0x800D9BB8 [?] */
 VOID     UsbdTitleDriverSetUnrecognizedPort(PUSBD_DEVICE Device, ULONG Flag);
 
+/* 0x37A @0x800D9BB8: reapresenta aos drivers os dispositivos que ficaram sem
+ * dono ("unrecognized ports"), para um driver registrado depois da
+ * enumeracao (o caso de um plugin, ~6 s apos ligar). Lido no dump 17559:
+ * - recebe um contexto do chamador (~0xF84 bytes, em memoria fisica: ha
+ *   buffers de DMA dentro); preenche +0x00/+0x04/+0x14 sozinho;
+ * - percorre a arvore USB de forma assincrona lendo descritores de alguns
+ *   dispositivos (URB em +0x2C, buffers em +0x54 e +0x66) e, para cada
+ *   interface, chama o Match dos drivers listados em +0xF40 (contador byte
+ *   em +0xF80); com contador 0 nada e removido;
+ *   ao terminar faz KeSetEvent no KEVENT de +0x1C (o chamador inicializa);
+ * - na hora, reseta as portas da tabela de "nao reconhecidos" (0x801A7FA0),
+ *   o que faz esses dispositivos serem enumerados de novo [ok no dump; ? no
+ *   console]. */
+#define USBD_TITLE_RESET_CTX_SIZE   0x1000
+#define USBD_TITLE_RESET_EVENT_OFS  0x1C
+VOID     UsbdTitleDriverResetAllUnrecognizedPorts(PVOID Context);
+
 /* 0x37D @0x800D92D8 / 0x37E @0x800D9240: timer do Usbd; o armazenamento
  * usa (obj, ms) e (obj) [?] */
 

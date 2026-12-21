@@ -265,6 +265,15 @@ Tudo que depende da plataforma passa por `btpad_platform_t`.
   - **Pendência:** um dongle **já plugado na inicialização** não é visto: ele é enumerado antes
     de o plugin registrar o driver (~6 s), fica "não reconhecido" e o kernel não o oferece de
     novo. Por ora é preciso replugar. Próximo estudo: forçar uma nova enumeração ao registrar.
+  - **RESOLVIDO (21/12/2026, testado no console: o dongle plugado ao ligar foi reenumerado
+    8,4 s após ligar, 84 ms depois do pedido, e o controle conectou sem replugar):** `UsbdTitleDriverResetAllUnrecognizedPorts`
+    (0x37A, `0x800D9BB8`), lido no dump: recebe um contexto do chamador (~0xF84 bytes, com
+    buffers de DMA), percorre a árvore lendo descritores e chama o `Match` dos drivers listados
+    em `ctx+0xF40` (contador em `ctx+0xF80`; com 0 nada é removido), e **reseta as portas da
+    tabela de "não reconhecidos" (`0x801A7FA0`)**, o que reenumera esses dispositivos. Avisa o
+    fim por `KeSetEvent` no KEVENT de `ctx+0x1C`. O plugin espera 1,5 s depois do registro e,
+    se não houver dongle, chama `bt_usb_rescan` (contexto em memória física, KEVENT montado à
+    mão e conferido por polling, chamada em DISPATCH_LEVEL). Estágio 8 no diagnóstico `BTPD`.
 - **Primeiro teste no console (só com a liberação do usuário):**
   1. Copiar `btpad.xex` para o HD e adicioná-lo como plugin no `launch.ini` do Dashlaunch.
   2. Ligar **sem** o dongle: o `btpad.log` deve mostrar "driver USB registrado" e, 60 s
