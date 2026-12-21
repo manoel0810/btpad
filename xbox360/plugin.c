@@ -1,5 +1,5 @@
 /*
- * btpad: plugin de sistema do Dashlaunch (fase 2).
+ * btpad: plugin de sistema do Dashlaunch (fases 2 e 3).
  *
  * Roda a pilha Bluetooth do btpad numa thread propria, com o dongle USB
  * ligado pelo transporte (usb_transport.c). Por enquanto so registra no
@@ -32,6 +32,7 @@
 #include <stdarg.h>
 #include "../core/btpad.h"
 #include "usb_transport.h"
+#include "xinput_hook.h"
 
 /* ---------------- kernel (simbolos no xboxkrnl.lib/xapilib.lib) ---------------- */
 
@@ -60,7 +61,7 @@ ULONG DbgPrint(const char *fmt, ...);
 static const char *const k_links[] = { "\\System??\\btpadhdd:", "\\??\\btpadhdd:" };
 static const char *const k_roots[] = { "btpadhdd:", "Hdd:", "HDD:", "\\Device\\Harddisk0\\Partition1" };
 
-static char F_DIR[64], F_DISABLED[80], F_LOCK[80], F_LOG[80], F_KEYS[80], F_KEYS_PC[80];
+static char F_DIR[64], F_DISABLED[80], F_LOCK[80], F_LOG[80], F_KEYS[80], F_KEYS_PC[80], F_NOHOOK[80];
 
 /* Diagnostico em memoria, para ler pelo XBDM (getmem) quando nao houver log.
  * Comeca com "BTPD" para ser achado varrendo o modulo. */
@@ -82,6 +83,7 @@ typedef struct {
 #define DIAG_INERT    6      /* trava mandou ficar inerte */
 #define DIAG_USB      7      /* driver USB registrado */
 #define DIAG_RESCAN   8      /* dentro do pedido de nova enumeracao */
+#define DIAG_HOOK     9      /* instalando o desvio de entrada (fase 3) */
 #define DIAG_NOHDD    90     /* desistiu: HD nao apareceu */
 #define DIAG_EXC      99     /* excecao */
 bt_diag_t g_btpad_diag = { { 'B', 'T', 'P', 'D' }, 0, { 0, 0 }, -1, 0, 0, 0, { 0 } };
@@ -286,7 +288,8 @@ static void run(void)
     btpad_platform_t plat = { bt_usb_send_cmd, bt_usb_send_acl, key_load, key_save,
                               now_ms, core_log, NULL };
     unsigned long gen = 0;
-    DWORD last_stats = 0;
+    DWORD last_stats = 0, last_assign = 0;
+    int hooked = 0;
 
     keys_load_file();
     log_line("%d chave(s) de pareamento em %s\n", g_nkeys, F_KEYS);
@@ -315,6 +318,19 @@ static void run(void)
         log_line("nova enumeracao: %s\n", ok ? "varredura terminou" : "sem resposta em 10 s");
     }
 
+    /* Fase 3: desvio das funcoes de entrada do xam. Ainda dentro do trecho de
+     * risco do inicio. O arquivo "nohook" desliga so esta parte. */
+    if (file_exists(F_NOHOOK)) {
+        log_line("%s existe: desvio de entrada desligado (so o log)\n", F_NOHOOK);
+    } else {
+        int n;
+        g_btpad_diag.stage = DIAG_HOOK;
+        n = xh_install(log_line);
+        g_btpad_diag.stage = DIAG_USB;
+        hooked = n > 0;
+        log_line("desvio de entrada: %d de 3 funcoes\n", n);
+    }
+
     for (;;) {
         unsigned long g = bt_usb_generation();
         if (g != gen) {                       /* dongle novo: reinicia a pilha */
@@ -328,6 +344,20 @@ static void run(void)
             btpad_tick();
             bt_usb_poll();                    /* envia o que o tick pediu */
             log_pads();
+        }
+        if (hooked) {
+            int i;
+            for (i = 0; i < BTPAD_MAX_PADS; i++) {
+                btpad_state_t st;
+                uint8_t strong, weak;
+                int c = bt_usb_is_up() && btpad_get_state(i, &st);
+                xh_publish(i, c, &st);
+                if (c && xh_take_rumble(i, &strong, &weak)) btpad_set_rumble(i, strong, weak);
+            }
+            if (GetTickCount() - last_assign >= 250) {
+                last_assign = GetTickCount();
+                xh_assign_tick(log_line);
+            }
         }
         risk_tick();
         g_btpad_diag.heartbeat++;
@@ -352,6 +382,7 @@ static void set_paths(const char *root)
     _snprintf(F_LOG, sizeof(F_LOG) - 1, "%s\\btpad.log", F_DIR);
     _snprintf(F_KEYS, sizeof(F_KEYS) - 1, "%s\\keys.bin", F_DIR);
     _snprintf(F_KEYS_PC, sizeof(F_KEYS_PC) - 1, "%s\\linkkeys.bin", F_DIR);
+    _snprintf(F_NOHOOK, sizeof(F_NOHOOK) - 1, "%s\\nohook", F_DIR);
 }
 
 static void make_links(void)

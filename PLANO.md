@@ -288,6 +288,30 @@ Tudo que depende da plataforma passa por `btpad_platform_t`.
 - **Pronto quando:** o console pareia um DS4 e registra no log os botões apertados.
 
 ### Fase 3: injeção via XamInputGetState
+- [x] **FUNCIONOU NO CONSOLE (21/12/2026):** os três desvios instalados (prólogos conferidos),
+  o T4n (DS4) foi para a porta 2 (a 1 estava com um controle de verdade) e controla a
+  dashboard, sem erros nem travamento. **Falta o botão Home/Guide:** ele não passa pelo
+  `XamInputGetState`; o sistema detecta o Guide por outro caminho interno do xam (próximo
+  estudo, ou fase 4).
+- [x] **Escrito (21/12/2026): `xbox360/xinput_hook.c`.**
+  Lido no `xam_unpacked` (17559), offline:
+  - `0x191` = `0x816F14E8` **XamInputGetState(user, flags, XINPUT_STATE\*)**: zera os 16
+    bytes, acha o dispositivo do usuário (`0x816D8A58`); sem dispositivo devolve `0x48F`
+    (ERROR_DEVICE_NOT_CONNECTED); com dispositivo chama o `XInputdReadState` do kernel.
+  - `0x190` = `0x816F2E70` **GetCapabilities(user, flags, XINPUT_CAPABILITIES\*)** (zera 0x14).
+  - `0x192` = `0x816F1740` **SetState(user, flags, XINPUT_VIBRATION\*, r6, r7, r8)** →
+    `XInputdWriteState`.
+  - As três começam com `mflr r12; bl __savegprlr_N; stwu r1,-X(r1); li/mr`.
+  **Desvio:** o endereço vem do export (`XexGetProcedureAddress`), o prólogo é conferido
+  antes de mexer (se não bater, aquela função não é desviada). As 4 instruções viram
+  `lis/ori/mtctr/bctr` para o nosso código; um trampolim refaz as 4 originais (o `bl` vira
+  salto absoluto) e volta para `func+16`. Cada desvio chama a original primeiro: **um
+  controle de verdade sempre vence**; só com `0x48F` numa porta que pertence a um controle
+  Bluetooth o btpad responde. A thread do plugin publica o estado (seqlock), distribui as
+  portas livres a cada 250 ms (a mais baixa sem controle de verdade) e aplica a vibração que
+  o jogo pede. **`Hdd:\btpad\nohook` desliga só a fase 3.** Estágio 9 do `BTPD` = instalando
+  (o bloco agora fica em `0x91E52058`). Cuidado registrado: trampolins separados e idênticos
+  eram fundidos pelo `/OPT:ICF`; agora é uma área só.
 - Desviar `XamInputGetState` (xam.xex, ordinal a confirmar) e preencher as portas livres.
 - Combinar o pareamento com o menu do Guide ou com uma tecla no Dashlaunch.
 - **Pronto quando:** um jogo comercial funciona com DS4, junto com controles originais.
