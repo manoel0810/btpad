@@ -82,8 +82,23 @@ Tudo que depende da plataforma passa por `btpad_platform_t`.
   Foram precisas duas correções na conexão de entrada: (1) o host passou a pedir autenticação
   e criptografia, como na saída; (2) se o controle não abrir os canais HID em 1 s depois da
   criptografia, o host abre (o T4n Lite espera o host; o DS4 original abre sozinho).
-- [ ] Dois controles ao mesmo tempo
+- [x] Dois controles ao mesmo tempo (21/12/2026): T4n Lite (`94:E5:9A:C0:3C:47`, reconectado
+  só com Home) como jogador 1 e um segundo GameSir (`E6:73:6C:C4:03:05`, pareado com **p**)
+  como jogador 2, os dois no driver DS4. As entradas chegam separadas por jogador. Cada busca
+  pareia um controle, então o segundo precisa de um novo **p**.
+- [x] Vibração separada por controle (21/12/2026): os gatilhos de cada um vibram só aquele controle.
+- [x] Reconexão sozinha do segundo controle (21/12/2026): voltou como jogador 2 só com Home.
 - **Pronto quando:** dois DS4 ao mesmo tempo, que reconectam sozinhos ao apertar PS.
+  **✅ FASE 1 CONCLUÍDA em 21/12/2026.**
+
+**Pendências pequenas vistas no teste (não bloqueiam):**
+- Ao reconectar, o segundo GameSir abriu o **PSM 0x0001 (SDP)**, e nós o recusamos ("não
+  suportado"). Funcionou mesmo assim, mas um host real responde SDP. Pode ser preciso para
+  outros controles; anotar para a fase 1b, junto da leitura do SDP Device ID.
+- Os controles às vezes caem uma vez (motivo 0x13) logo depois de ficar prontos e reconectam
+  sozinhos em seguida. Observar se isso se repete.
+- No PC, a linha de estado com dois controles fica maior que a largura do terminal, e o `\r`
+  não a sobrescreve direito (a tela fica poluída). É só visual, em `pc/main.c`.
 
 **Notas do teste de 21/12/2026:**
 - **Dongle Barrot Bluetooth 6.0 (`33FA:0012`):** HCI padrão, sem firmware para carregar. No
