@@ -184,7 +184,11 @@ void hci_conn_tick(uint32_t now)
 {
     for (int i = 0; i < BT_MAX_CONNS; i++) {
         bt_conn_t *c = &g_bt.conns[i];
-        if (!c->used || !c->connected || !c->enc_ms) continue;
+        if (!c->used || !c->connected) continue;
+        if ((c->sdp_state == SDP_OPENING || c->sdp_state == SDP_QUERY) &&
+            (int32_t)(now - c->sdp_ms) >= SDP_TIMEOUT_MS)
+            sdp_client_abort(c, "sem resposta");
+        if (!c->enc_ms) continue;
         if (c->ctrl.started) { c->enc_ms = 0; continue; }  /* o controle abriu */
         if ((int32_t)(now - c->enc_ms) >= 1000) {
             char s[18];
@@ -399,11 +403,13 @@ void btpad_on_hci_event(const uint8_t *ev, int len)
         if (!c) break;
         if (p[0]) LOG("Criptografia falhou (status %02X), seguindo mesmo assim\n", p[0]);
         else LOG("Criptografia %s\n", p[3] ? "ligada" : "desligada");
-        if (c->outgoing && !c->ctrl.started) l2cap_start_outgoing(c);
+        /* Pergunta o VID/PID ao controle (SDP Device ID). Na saida, o HID so
+         * abre quando o SDP termina (sdp_finish); na entrada corre junto. */
+        if (c->sdp_state == SDP_IDLE) sdp_client_start(c);
         /* Entrada: o DS4 original abre os canais HID sozinho; alguns clones
          * (ex.: GameSir T4n Lite) esperam o host. Damos um tempo ao controle
          * e, se ele nao abrir, abrimos nos (hci_conn_tick). */
-        else if (!c->outgoing && !c->ctrl.started) c->enc_ms = g_bt.plat.now_ms(g_bt.plat.ctx) | 1;
+        if (!c->outgoing && !c->ctrl.started) c->enc_ms = g_bt.plat.now_ms(g_bt.plat.ctx) | 1;
         break;
 
     case EV_PIN_CODE_REQUEST: { /* controles antigos: PIN "0000" */

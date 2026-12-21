@@ -7,11 +7,47 @@
 #define HIDP_DATA_INPUT   0xA1
 #define HIDP_DATA_OUTPUT  0xA2
 
+/* Modelos conhecidos pelo VID/PID do SDP Device ID. drv NULL = ainda sem
+ * driver proprio (fase 1b); por enquanto cai no DS4. */
+static const struct {
+    uint16_t vid, pid;
+    const char *name;
+    const hid_driver_t *drv;
+} models[] = {
+    { 0x054C, 0x05C4, "DualShock 4 (v1)",      &ds4_driver },
+    { 0x054C, 0x09CC, "DualShock 4 (v2)",      &ds4_driver },
+    { 0x054C, 0x0BA0, "DualShock 4 (adaptador)", &ds4_driver },
+    { 0x054C, 0x0CE6, "DualSense",             NULL },
+    { 0x054C, 0x0DF2, "DualSense Edge",        NULL },
+    { 0x057E, 0x2009, "Switch Pro Controller", NULL },
+    { 0x057E, 0x2006, "Joy-Con (L)",           NULL },
+    { 0x057E, 0x2007, "Joy-Con (R)",           NULL },
+    { 0x045E, 0x02E0, "Xbox One S",            NULL },
+    { 0x045E, 0x0B13, "Xbox Series",           NULL },
+};
+
+const char *hid_model_name(uint16_t vid, uint16_t pid)
+{
+    for (unsigned i = 0; i < sizeof(models) / sizeof(models[0]); i++)
+        if (models[i].vid == vid && models[i].pid == pid) return models[i].name;
+    return NULL;
+}
+
 static const hid_driver_t *pick_driver(bt_conn_t *c)
 {
-    (void)c;
-    /* TODO fase 1b: ler o SDP Device ID (VID/PID) e escolher entre
-     * DS4, DualSense, Switch Pro, 8BitDo... Por enquanto so DS4. */
+    char s[18];
+    if (!c->vid) return &ds4_driver;   /* sem SDP Device ID: comportamento antigo */
+    for (unsigned i = 0; i < sizeof(models) / sizeof(models[0]); i++) {
+        if (models[i].vid == c->vid && models[i].pid == c->pid) {
+            if (models[i].drv) return models[i].drv;
+            fmt_addr(c->bdaddr, s);
+            LOG("HID: %s (%s) ainda nao tem driver proprio; tentando como DualShock 4\n",
+                s, models[i].name);
+            return &ds4_driver;
+        }
+    }
+    fmt_addr(c->bdaddr, s);
+    LOG("HID: %s com VID/PID %04X:%04X desconhecido; tentando como DualShock 4\n", s, c->vid, c->pid);
     return &ds4_driver;
 }
 
@@ -19,6 +55,12 @@ void hid_on_open(bt_conn_t *c)
 {
     char s[18];
     int slot = -1;
+    /* O driver depende do VID/PID: se o SDP ainda esta em andamento,
+     * espera ele terminar (sdp_finish chama de novo). */
+    if (c->sdp_state == SDP_OPENING || c->sdp_state == SDP_QUERY) {
+        c->hid_pending = 1;
+        return;
+    }
     for (int i = 0; i < BTPAD_MAX_PADS; i++) {
         if (!g_bt.pads[i].connected) { slot = i; break; }
     }

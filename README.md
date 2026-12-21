@@ -16,7 +16,7 @@ a falta de controles originais do 360.
 | Fase | O que é | Estado |
 |---|---|---|
 | 1 | Pilha Bluetooth (HCI, L2CAP, HID) + driver DS4, testada no PC via libusb | ✅ concluída |
-| 1b | Mais controles: identificação pelo SDP Device ID, DualSense, Switch Pro, 8BitDo; depois BLE | a fazer |
+| 1b | Mais controles: identificação pelo SDP Device ID (feito), DualSense, Switch Pro, 8BitDo; depois BLE | em andamento |
 | 2 | Transporte USB no console (driver `Usbd*` do kernel) e chaves de pareamento no HD | a fazer |
 | 3 | Injeção no `XamInputGetState`: os jogos passam a ver os controles BT | a fazer |
 | 4 | Controle virtual de verdade no driver `Wgc*` (Guide, anel de luz, login de perfil) | a fazer |
@@ -125,8 +125,9 @@ e só vale neste PC, por isso está no `.gitignore`.
 |---|---|
 | `core/btpad.h` | API pública: estado dos jogadores e `btpad_platform_t` |
 | `core/hci.c` | HCI: inicialização, busca, conexão, autenticação, criptografia e chaves |
-| `core/l2cap.c` | L2CAP mínimo: canais HID de controle (`0x11`) e interrupção (`0x13`) |
-| `core/hid.c` | HID host: jogadores, escolha do driver e remontagem do fluxo USB |
+| `core/l2cap.c` | L2CAP mínimo: canais HID de controle (`0x11`) e interrupção (`0x13`), e SDP (`0x01`) |
+| `core/sdp.c` | SDP: lê o VID/PID do controle (Device ID) e responde às consultas do controle |
+| `core/hid.c` | HID host: jogadores, escolha do driver pelo VID/PID e remontagem do fluxo USB |
 | `core/ds4.c` | Driver DualShock 4 |
 | `pc/main.c` | Versão para PC: transporte libusb, chaves em arquivo, linha de estado |
 | `pc/usbdesc.c` | Ferramenta para ler descritores USB (estudo de controles com fio) |
@@ -137,10 +138,9 @@ e só vale neste PC, por isso está no `.gitignore`.
 
 ## Limitações conhecidas
 
-- Só o protocolo **DS4** está implementado. Um controle em outro modo (ex.: Switch) pareia, mas é
-  tratado como DS4 e desconecta.
-- Pedidos de **SDP** (PSM `0x0001`) feitos pelo controle são recusados. Os controles testados
-  funcionam mesmo assim.
+- Só o protocolo **DS4** está implementado. O btpad já identifica o controle pelo VID/PID (SDP
+  Device ID), mas um controle em outro modo (ex.: Switch) ainda é tentado como DS4 e desconecta.
+- O servidor SDP é mínimo: responde "nenhum serviço" às consultas do controle.
 - Ainda não há **BLE** (controles Xbox Series e Xbox One com firmware novo).
 
 ---

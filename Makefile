@@ -10,7 +10,7 @@ CFLAGS  += -Icore $(shell pkg-config --cflags libusb-1.0)
 LDLIBS  += $(shell pkg-config --libs libusb-1.0)
 USBDLL   = $(shell pkg-config --variable=prefix libusb-1.0)/bin/libusb-1.0.dll
 
-CORE = core/hci.c core/l2cap.c core/hid.c core/ds4.c
+CORE = core/hci.c core/l2cap.c core/sdp.c core/hid.c core/ds4.c
 SRC  = $(CORE) pc/main.c
 
 btpad: $(SRC) core/btpad.h core/bt_internal.h

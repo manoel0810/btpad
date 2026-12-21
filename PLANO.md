@@ -92,9 +92,9 @@ Tudo que depende da plataforma passa por `btpad_platform_t`.
   **✅ FASE 1 CONCLUÍDA em 21/12/2026.**
 
 **Pendências pequenas vistas no teste (não bloqueiam):**
-- Ao reconectar, o segundo GameSir abriu o **PSM 0x0001 (SDP)**, e nós o recusamos ("não
-  suportado"). Funcionou mesmo assim, mas um host real responde SDP. Pode ser preciso para
-  outros controles; anotar para a fase 1b, junto da leitura do SDP Device ID.
+- ~~Ao reconectar, o segundo GameSir abriu o **PSM 0x0001 (SDP)**, e nós o recusamos.~~
+  **Resolvido em 21/12/2026** (`core/sdp.c`): respondemos "nenhum serviço". Depois disso o
+  GameSir passou a abrir os canais HID sozinho, sem precisar do host.
 - Os controles às vezes caem uma vez (motivo 0x13) logo depois de ficar prontos e reconectam
   sozinhos em seguida. Observar se isso se repete.
 - ~~No PC, a linha de estado com dois controles fica maior que a largura do terminal, e o `\r`
@@ -117,7 +117,13 @@ Tudo que depende da plataforma passa por `btpad_platform_t`.
   controle (SDP Device ID, fase 1b) é necessário antes de aceitar outros modos.
 
 ### Fase 1b: mais controles
-- Ler o SDP Device ID (VID/PID) para escolher o driver automaticamente.
+- [x] Ler o SDP Device ID (VID/PID) para escolher o driver automaticamente. **Feito em
+  21/12/2026** (`core/sdp.c` + tabela de modelos em `core/hid.c`). Depois da criptografia o
+  host abre o PSM 0x0001, faz um Service Search Attribute (UUID 0x1200, atributos
+  0x0201..0x0205) e lê VendorID/ProductID/VendorIDSource. Na saída (pareamento), o HID só
+  abre depois do SDP; na entrada, o HID espera o SDP para escolher o driver. Falha ou 1,5 s sem
+  resposta: segue sem VID/PID (DS4). Testado: os dois GameSir em modo DS4 respondem
+  `054C:09CC` (DualShock 4 v2, fonte USB-IF).
 - Drivers para DualSense, Switch Pro e 8BitDo (modo Switch ou DInput).
 - Depois: BLE (GATT/HOGP) para controles Xbox Series e Xbox One com firmware novo.
   É o maior bloco de trabalho e fica para o final.

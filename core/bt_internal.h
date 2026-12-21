@@ -8,8 +8,16 @@
 #define BT_RX_MAX      1024
 #define BT_TX_MAX      700
 
+#define PSM_SDP        0x0001
 #define PSM_HID_CTRL   0x0011
 #define PSM_HID_INTR   0x0013
+
+/* estado do cliente SDP de cada conexao */
+#define SDP_IDLE       0
+#define SDP_OPENING    1   /* abrindo o canal L2CAP */
+#define SDP_QUERY      2   /* consulta enviada, esperando resposta */
+#define SDP_DONE       3   /* terminou (com ou sem VID/PID) */
+#define SDP_TIMEOUT_MS 1500
 #define L2CAP_SIG_CID  0x0001
 #define L2CAP_MTU      672
 
@@ -40,6 +48,17 @@ typedef struct {
     int      hid_open;
     int      host_opens;   /* nos abrimos os canais HID (saida, ou entrada sem iniciativa do controle) */
     uint32_t enc_ms;       /* conexao de entrada: quando a criptografia ligou (0 = nao esperando) */
+
+    l2cap_chan_t sdpc, sdps;   /* SDP: nosso cliente (saida) e o do controle (entrada) */
+    uint8_t  sdp_state;        /* SDP_IDLE .. SDP_DONE */
+    uint32_t sdp_ms;           /* ultimo passo do cliente SDP (tempo limite) */
+    int      hid_pending;      /* canais HID prontos, esperando o SDP para escolher o driver */
+    uint16_t sdp_tid;
+    uint8_t  sdp_cont[16];
+    uint8_t  sdp_cont_len;
+    uint8_t  sdp_buf[256];     /* lista de atributos remontada */
+    int      sdp_len;
+    uint16_t vid, pid, vid_src; /* do SDP Device ID; vid 0 = desconhecido */
 
     uint8_t  rx[BT_RX_MAX];
     int      rx_len, rx_expect;
@@ -87,8 +106,18 @@ void btpad_on_acl(const uint8_t *buf, int len);
 void l2cap_start_outgoing(bt_conn_t *c);
 void l2cap_send(bt_conn_t *c, uint16_t cid, const uint8_t *data, int len);
 void l2cap_reset(bt_conn_t *c, int index);
+void l2cap_open_chan(bt_conn_t *c, l2cap_chan_t *ch);
+void l2cap_close_chan(bt_conn_t *c, l2cap_chan_t *ch);
+
+/* sdp.c */
+void sdp_client_start(bt_conn_t *c);
+void sdp_client_on_open(bt_conn_t *c);
+void sdp_client_on_data(bt_conn_t *c, const uint8_t *d, int len);
+void sdp_client_abort(bt_conn_t *c, const char *why);
+void sdp_server_on_data(bt_conn_t *c, const uint8_t *d, int len);
 
 /* hid.c */
+const char *hid_model_name(uint16_t vid, uint16_t pid);
 void hid_on_open(bt_conn_t *c);
 void hid_on_close(bt_conn_t *c);
 void hid_on_ctrl_data(bt_conn_t *c, const uint8_t *d, int len);

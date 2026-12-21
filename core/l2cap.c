@@ -1,7 +1,7 @@
 /*
  * L2CAP minimo: so o necessario para os dois canais HID
- * (controle PSM 0x11 e interrupcao PSM 0x13), modo basico, sem
- * retransmissao.
+ * (controle PSM 0x11 e interrupcao PSM 0x13) e para o SDP (PSM 0x01,
+ * um canal nosso e um do controle), modo basico, sem retransmissao.
  */
 #include "bt_internal.h"
 
@@ -30,10 +30,15 @@ void l2cap_reset(bt_conn_t *c, int index)
 {
     memset(&c->ctrl, 0, sizeof(c->ctrl));
     memset(&c->intr, 0, sizeof(c->intr));
+    memset(&c->sdpc, 0, sizeof(c->sdpc));
+    memset(&c->sdps, 0, sizeof(c->sdps));
     c->ctrl.psm = PSM_HID_CTRL;
     c->intr.psm = PSM_HID_INTR;
+    c->sdpc.psm = c->sdps.psm = PSM_SDP;
     c->ctrl.lcid = (uint16_t)(0x0040 + index * 2);
     c->intr.lcid = (uint16_t)(0x0041 + index * 2);
+    c->sdpc.lcid = (uint16_t)(0x0050 + index);
+    c->sdps.lcid = (uint16_t)(0x0058 + index);
     c->rx_len = c->rx_expect = 0;
 }
 
@@ -86,6 +91,30 @@ void l2cap_start_outgoing(bt_conn_t *c)
     connect_chan(c, &c->ctrl);
 }
 
+void l2cap_open_chan(bt_conn_t *c, l2cap_chan_t *ch)
+{
+    connect_chan(c, ch);
+}
+
+static void chan_clear(l2cap_chan_t *ch)
+{
+    ch->rcid = 0;
+    ch->started = ch->our_conf_ok = ch->their_conf_ok = 0;
+}
+
+/* Fecha um canal nosso. A resposta (Disconnect Response) nao precisa de
+ * tratamento: o canal ja fica livre aqui. */
+void l2cap_close_chan(bt_conn_t *c, l2cap_chan_t *ch)
+{
+    if (ch->rcid) {
+        uint8_t d[4];
+        wr16(d, ch->rcid);
+        wr16(d + 2, ch->lcid);
+        sig_send(c, SIG_DISCONN_REQ, next_id(), d, 4);
+    }
+    chan_clear(ch);
+}
+
 static int chan_open(const l2cap_chan_t *ch)
 {
     return ch->rcid && ch->our_conf_ok && ch->their_conf_ok;
@@ -97,12 +126,18 @@ static void check_open(bt_conn_t *c)
         connect_chan(c, &c->intr);
     if (!c->hid_open && chan_open(&c->ctrl) && chan_open(&c->intr))
         hid_on_open(c);
+    if (c->sdp_state == SDP_OPENING && chan_open(&c->sdpc)) {
+        c->sdp_state = SDP_QUERY;
+        sdp_client_on_open(c);
+    }
 }
 
 static l2cap_chan_t *chan_by_lcid(bt_conn_t *c, uint16_t lcid)
 {
     if (c->ctrl.lcid == lcid) return &c->ctrl;
     if (c->intr.lcid == lcid) return &c->intr;
+    if (c->sdpc.lcid == lcid) return &c->sdpc;
+    if (c->sdps.lcid == lcid) return &c->sdps;
     return NULL;
 }
 
@@ -115,13 +150,15 @@ static void on_signal(bt_conn_t *c, uint8_t code, uint8_t id, const uint8_t *d, 
     case SIG_CONN_REQ: { /* psm scid */
         if (len < 4) break;
         uint16_t psm = rd16(d), scid = rd16(d + 2);
-        ch = psm == PSM_HID_CTRL ? &c->ctrl : psm == PSM_HID_INTR ? &c->intr : NULL;
-        LOG("L2CAP: controle abriu o PSM %04X%s\n", psm, ch ? "" : " (nao suportado)");
+        ch = psm == PSM_HID_CTRL ? &c->ctrl : psm == PSM_HID_INTR ? &c->intr
+           : psm == PSM_SDP ? &c->sdps : NULL;
+        if (psm != PSM_SDP)   /* o SDP do controle e logado em sdp.c, a cada consulta */
+            LOG("L2CAP: controle abriu o PSM %04X%s\n", psm, ch ? "" : " (nao suportado)");
         wr16(r + 2, scid);
         wr16(r + 6, 0);
-        if (!ch) {
+        if (!ch || ch->rcid) {
             wr16(r, 0);
-            wr16(r + 4, 0x0002);  /* PSM nao suportado */
+            wr16(r + 4, ch ? 0x0004 : 0x0002);  /* sem recursos (ja aberto) / PSM nao suportado */
             sig_send(c, SIG_CONN_RSP, id, r, 8);
             break;
         }
@@ -143,6 +180,11 @@ static void on_signal(bt_conn_t *c, uint8_t code, uint8_t id, const uint8_t *d, 
             ch->rcid = dcid;
             send_conf_req(c, ch);
         } else if (result != 1) { /* 1 = pendente */
+            if (ch == &c->sdpc) {  /* sem SDP o controle ainda funciona: so segue sem VID/PID */
+                chan_clear(ch);
+                sdp_client_abort(c, "canal SDP recusado");
+                break;
+            }
             LOG("L2CAP: canal PSM %04X recusado (%04X)\n", ch->psm, result);
             hci_disconnect(c->handle, 0x13);
         }
@@ -180,10 +222,12 @@ static void on_signal(bt_conn_t *c, uint8_t code, uint8_t id, const uint8_t *d, 
         sig_send(c, SIG_DISCONN_RSP, id, d, 4);
         ch = chan_by_lcid(c, rd16(d));
         if (ch) {
-            ch->rcid = 0;
-            ch->our_conf_ok = ch->their_conf_ok = 0;
-            ch->started = 0;
-            if (c->hid_open) hid_on_close(c);
+            chan_clear(ch);
+            if (ch == &c->ctrl || ch == &c->intr) {
+                if (c->hid_open) hid_on_close(c);
+            } else if (ch == &c->sdpc) {
+                sdp_client_abort(c, "canal SDP fechado pelo controle");
+            }
         }
         break;
 
@@ -238,6 +282,10 @@ static void on_pdu(bt_conn_t *c, const uint8_t *pdu, int len)
         hid_on_ctrl_data(c, d, plen);
     } else if (cid == c->intr.lcid) {
         hid_on_intr_data(c, d, plen);
+    } else if (cid == c->sdpc.lcid && c->sdpc.rcid) {
+        sdp_client_on_data(c, d, plen);
+    } else if (cid == c->sdps.lcid && c->sdps.rcid) {
+        sdp_server_on_data(c, d, plen);
     }
 }
 
