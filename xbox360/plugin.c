@@ -52,13 +52,38 @@ ULONG DbgPrint(const char *fmt, ...);
 
 /* ---------------- configuracao ---------------- */
 
-#define LINK_NAME      "\\??\\btpadhdd:"
+/* Caminho do HD. A 1a versao criou o link so em "\??\" (espaco dos jogos),
+ * mas a thread do plugin e de sistema e enxerga "\System??\": o link nunca
+ * apareceu e a thread desistiu sem log (visto no console em 21/12/2026).
+ * Agora o link e criado nos dois espacos e varias raizes sao testadas. */
 #define LINK_TARGET    "\\Device\\Harddisk0\\Partition1"
-#define DIR            "btpadhdd:\\btpad"
-#define F_DISABLED     DIR "\\disabled"
-#define F_LOCK         DIR "\\boot.lock"
-#define F_LOG          DIR "\\btpad.log"
-#define F_KEYS         DIR "\\keys.bin"
+static const char *const k_links[] = { "\\System??\\btpadhdd:", "\\??\\btpadhdd:" };
+static const char *const k_roots[] = { "btpadhdd:", "Hdd:", "HDD:", "\\Device\\Harddisk0\\Partition1" };
+
+static char F_DIR[64], F_DISABLED[80], F_LOCK[80], F_LOG[80], F_KEYS[80], F_KEYS_PC[80];
+
+/* Diagnostico em memoria, para ler pelo XBDM (getmem) quando nao houver log.
+ * Comeca com "BTPD" para ser achado varrendo o modulo. */
+typedef struct {
+    char  magic[4];          /* "BTPD" */
+    ULONG stage;             /* ate onde a thread chegou (ver DIAG_*) */
+    LONG  link_status[2];    /* retorno do ObCreateSymbolicLink para cada nome */
+    LONG  root_index;        /* raiz do HD que funcionou (-1 = nenhuma) */
+    ULONG last_error;        /* GetLastError da ultima falha de arquivo */
+    ULONG exception;         /* codigo da excecao capturada (0 = nenhuma) */
+    ULONG heartbeat;         /* incrementa no laco principal */
+    char  root[64];          /* raiz escolhida */
+} bt_diag_t;
+#define DIAG_THREAD   1      /* thread comecou */
+#define DIAG_LINKS    2      /* links criados (ver link_status) */
+#define DIAG_HDD      3      /* achou o HD */
+#define DIAG_LOG      4      /* log aberto */
+#define DIAG_GUARD    5      /* trava conferida: vai rodar */
+#define DIAG_INERT    6      /* trava mandou ficar inerte */
+#define DIAG_USB      7      /* driver USB registrado */
+#define DIAG_NOHDD    90     /* desistiu: HD nao apareceu */
+#define DIAG_EXC      99     /* excecao */
+bt_diag_t g_btpad_diag = { { 'B', 'T', 'P', 'D' }, 0, { 0, 0 }, -1, 0, 0, 0, { 0 } };
 
 #define HDD_WAIT_MS    60000   /* espera o HD montar */
 #define RISK_START_MS  60000   /* trecho de risco do inicio */
@@ -74,7 +99,21 @@ ULONG DbgPrint(const char *fmt, ...);
 
 /* ---------------- arquivos ---------------- */
 
-static HANDLE g_log = INVALID_HANDLE_VALUE;
+/* O log e aberto, gravado e fechado a cada linha: com ele aberto o tempo
+ * todo, o XBDM (getfile) recusava ler ("access denied"), visto no console. */
+static int g_log_ok;
+
+static void log_append(const char *buf, DWORD n)
+{
+    DWORD done;
+    HANDLE h = CreateFileA(F_LOG, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return;
+    SetFilePointer(h, 0, NULL, FILE_END);
+    WriteFile(h, buf, n, &done, NULL);
+    FlushFileBuffers(h);           /* o log tem que sobreviver a um travamento */
+    CloseHandle(h);
+}
 
 static int file_exists(const char *path)
 {
@@ -95,7 +134,6 @@ static int file_write(const char *path, const void *data, DWORD len)
 static void log_line(const char *fmt, ...)
 {
     char buf[256];
-    DWORD done;
     int n;
     va_list ap;
     n = _snprintf(buf, sizeof(buf) - 1, "[%8lu] ", (unsigned long)GetTickCount());
@@ -105,10 +143,7 @@ static void log_line(const char *fmt, ...)
     if (n < 0 || n > (int)sizeof(buf) - 1) n = (int)sizeof(buf) - 1;
     buf[n] = 0;
     DbgPrint("btpad: %s", buf);
-    if (g_log != INVALID_HANDLE_VALUE) {
-        WriteFile(g_log, buf, (DWORD)n, &done, NULL);
-        FlushFileBuffers(g_log);   /* o log tem que sobreviver a um travamento */
-    }
+    if (g_log_ok) log_append(buf, (DWORD)n);
 }
 
 /* O nucleo loga com "\n" no fim; o log_line ja prefixa o tempo. */
@@ -185,6 +220,8 @@ static void keys_load_file(void)
 {
     DWORD got = 0;
     HANDLE h = CreateFileA(F_KEYS, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)   /* aceita tambem o arquivo copiado do PC com o nome original */
+        h = CreateFileA(F_KEYS_PC, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) return;
     ReadFile(h, g_keys, sizeof(g_keys), &got, NULL);
     CloseHandle(h);
@@ -262,6 +299,7 @@ static void run(void)
         return;
     }
     g_usb_registered_guard = 1;
+    g_btpad_diag.stage = DIAG_USB;
     log_line("driver USB registrado; esperando um dongle Bluetooth (classe E0/01/01)\n");
 
     for (;;) {
@@ -279,6 +317,7 @@ static void run(void)
             log_pads();
         }
         risk_tick();
+        g_btpad_diag.heartbeat++;
 
         if (GetTickCount() - last_stats >= 30000) {
             bt_usb_stats_t s;
@@ -292,32 +331,83 @@ static void run(void)
     }
 }
 
+static void set_paths(const char *root)
+{
+    _snprintf(F_DIR, sizeof(F_DIR) - 1, "%s\\btpad", root);
+    _snprintf(F_DISABLED, sizeof(F_DISABLED) - 1, "%s\\disabled", F_DIR);
+    _snprintf(F_LOCK, sizeof(F_LOCK) - 1, "%s\\boot.lock", F_DIR);
+    _snprintf(F_LOG, sizeof(F_LOG) - 1, "%s\\btpad.log", F_DIR);
+    _snprintf(F_KEYS, sizeof(F_KEYS) - 1, "%s\\keys.bin", F_DIR);
+    _snprintf(F_KEYS_PC, sizeof(F_KEYS_PC) - 1, "%s\\linkkeys.bin", F_DIR);
+}
+
+static void make_links(void)
+{
+    int i;
+    BT_STRING link, target;
+    target.Buffer = (PCHAR)LINK_TARGET;
+    target.Length = target.MaximumLength = (USHORT)strlen(LINK_TARGET);
+    for (i = 0; i < 2; i++) {
+        link.Buffer = (PCHAR)k_links[i];
+        link.Length = link.MaximumLength = (USHORT)strlen(k_links[i]);
+        g_btpad_diag.link_status[i] = (LONG)ObCreateSymbolicLink(&link, &target);
+    }
+}
+
+/* Procura uma raiz em que a pasta btpad exista (ou possa ser criada). */
+static int find_root(void)
+{
+    int i;
+    for (i = 0; i < (int)(sizeof(k_roots) / sizeof(k_roots[0])); i++) {
+        DWORD a;
+        set_paths(k_roots[i]);
+        CreateDirectoryA(F_DIR, NULL);            /* ja existir nao e erro aqui */
+        a = GetFileAttributesA(F_DIR);
+        if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) {
+            g_btpad_diag.root_index = i;
+            strncpy(g_btpad_diag.root, k_roots[i], sizeof(g_btpad_diag.root) - 1);
+            return 1;
+        }
+        g_btpad_diag.last_error = GetLastError();
+    }
+    return 0;
+}
+
 static void plugin_main(void)
 {
-    BT_STRING link, target;
     DWORD t0 = GetTickCount();
 
-    link.Buffer = (PCHAR)LINK_NAME;   link.Length = link.MaximumLength = (USHORT)strlen(LINK_NAME);
-    target.Buffer = (PCHAR)LINK_TARGET; target.Length = target.MaximumLength = (USHORT)strlen(LINK_TARGET);
-    ObCreateSymbolicLink(&link, &target);
+    make_links();
+    g_btpad_diag.stage = DIAG_LINKS;
 
     /* Sem HD nao ha trava, entao nao ha plugin. */
-    while (!file_exists("btpadhdd:\\")) {
-        if (GetTickCount() - t0 > HDD_WAIT_MS) { DbgPrint("btpad: sem HD; inerte\n"); return; }
+    while (!find_root()) {
+        if (GetTickCount() - t0 > HDD_WAIT_MS) {
+            g_btpad_diag.stage = DIAG_NOHDD;
+            DbgPrint("btpad: sem HD; inerte\n");
+            return;
+        }
         Sleep(500);
     }
-    CreateDirectoryA(DIR, NULL);
-    g_log = CreateFileA(F_LOG, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
-                        FILE_ATTRIBUTE_NORMAL, NULL);
-    log_line("btpad iniciado\n");
+    g_btpad_diag.stage = DIAG_HDD;
 
-    if (!guard_check()) return;
+    {   /* recria o log vazio a cada inicializacao */
+        HANDLE h = CreateFileA(F_LOG, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h == INVALID_HANDLE_VALUE) g_btpad_diag.last_error = GetLastError();
+        else { CloseHandle(h); g_log_ok = 1; g_btpad_diag.stage = DIAG_LOG; }
+    }
+    log_line("btpad iniciado (raiz %s)\n", g_btpad_diag.root);
+
+    if (!guard_check()) { g_btpad_diag.stage = DIAG_INERT; return; }
+    g_btpad_diag.stage = DIAG_GUARD;
     run();
 }
 
 static DWORD WINAPI plugin_thread(LPVOID param)
 {
     (void)param;
+    g_btpad_diag.stage = DIAG_THREAD;
     /* Toda a thread fica protegida, inclusive o que roda antes da trava
      * existir no disco (link do HD, espera do HD). Uma excecao aqui vira
      * "disabled" (se o HD ja estiver acessivel) e a thread termina. */
@@ -328,8 +418,10 @@ static DWORD WINAPI plugin_thread(LPVOID param)
         DWORD code = GetExceptionCode();
         _snprintf(why, sizeof(why) - 1, "Excecao %08lX na thread do btpad.\r\n", (unsigned long)code);
         why[sizeof(why) - 1] = 0;
+        g_btpad_diag.stage = DIAG_EXC;
+        g_btpad_diag.exception = code;
         if (g_usb_registered_guard) bt_usb_shutdown();
-        disable_self(why);
+        if (F_DIR[0]) disable_self(why);   /* so se ja achou o HD */
         log_line("EXCECAO %08lX: plugin desligado (%s criado)\n", (unsigned long)code, F_DISABLED);
     }
     return 0;

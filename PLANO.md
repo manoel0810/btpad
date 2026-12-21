@@ -247,6 +247,24 @@ Tudo que depende da plataforma passa por `btpad_platform_t`.
   - **Limite conhecido:** um travamento fora dos trechos de risco (por exemplo, minutos depois,
     com o controle já em uso) não é pego pela trava. Desligar o console numa inicialização
     normal dentro dos primeiros 60 s também desliga o plugin (basta apagar o `disabled`).
+- [x] **FASE 2 FECHADA NO CONSOLE (21/12/2026):** com o T4n (DS4, `94:E5:9A:C0:3C:47`), o
+  `btpad.log` mostrou o dongle pronto, a reconexão com a chave copiada do PC, o SDP (`054C:09CC`),
+  o HID aberto pelo controle, "pronto como jogador 1" e cada botão (`P1 btn=...`), com
+  `acl_in` subindo, sem erros USB e sem resets. A trava abriu e liberou os trechos como previsto.
+  O jogo ainda não recebe nada (isso é a fase 3). Três correções saíram dos testes:
+  - **Caminho do HD:** o link só em `\??\` não aparecia para a thread do plugin, que desistia
+    sem log. Agora o link é criado em `\System??\` e em `\??\`, e várias raízes são testadas
+    (funcionou `btpadhdd:`). Um bloco de diagnóstico `BTPD` em `g_btpad_diag` (lido pelo XBDM
+    com `getmem` em `0x91E51048`) mostra até onde a thread chegou.
+  - **Log legível pelo XBDM:** com o log aberto o tempo todo, o `getfile` dava "access
+    denied". Agora ele é aberto, gravado e fechado a cada linha.
+  - **`URB+0x10` (Flags) = "buffer rounding" do TD (bit 18): aceita pacote curto.** Achado no
+    kernel (`0x800DC8B8`: `Flags != 0` → `oris 4` na palavra 0 do último TD). Com 0 no ACL IN,
+    todo pacote menor que o buffer virava erro `0xC0050003` e o kernel resetava o dongle (~25 s
+    por ciclo). Toda leitura usa 1.
+  - **Pendência:** um dongle **já plugado na inicialização** não é visto: ele é enumerado antes
+    de o plugin registrar o driver (~6 s), fica "não reconhecido" e o kernel não o oferece de
+    novo. Por ora é preciso replugar. Próximo estudo: forçar uma nova enumeração ao registrar.
 - **Primeiro teste no console (só com a liberação do usuário):**
   1. Copiar `btpad.xex` para o HD e adicioná-lo como plugin no `launch.ini` do Dashlaunch.
   2. Ligar **sem** o dongle: o `btpad.log` deve mostrar "driver USB registrado" e, 60 s

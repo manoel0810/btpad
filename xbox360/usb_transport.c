@@ -146,7 +146,11 @@ static void rx_submit(bt_urb_t *u, PUSBD_ENDPOINT ep, UCHAR flags)
     memset(&u->urb, 0, sizeof(u->urb));
     u->urb.Completion = rx_done;
     u->urb.Endpoint   = ep;
-    u->urb.Flags      = flags;   /* o Wgc usa 1 no interrupt IN [?] */
+    /* Flags != 0 liga o "buffer rounding" do TD do controlador (bit 18 da
+     * palavra 0): aceita pacote curto. Sem ele, um pacote menor que o buffer
+     * vira erro (data underrun). Visto no console: o ACL IN com 0 nunca
+     * entregava nada e dava 0xC0050003. Toda leitura usa 1. */
+    u->urb.Flags      = flags;
     u->urb.Buffer     = u->buf;
     u->urb.Length     = u->cap;
     u->busy = 1;
@@ -170,7 +174,7 @@ static VOID rx_done(PUSBD_URB urb, NTSTATUS status)
          * ele chama UsbdResetDevice. Aqui so contamos, por ora. [?] */
     }
     if (g_state == ST_UP && status != STATUS_USBD_CANCELLED)
-        rx_submit(u, is_evt ? g_ep_evt : g_ep_acl_in, is_evt ? 1 : 0);
+        rx_submit(u, is_evt ? g_ep_evt : g_ep_acl_in, 1);
 }
 
 /* ---------------- URBs de escrita ---------------- */
@@ -288,7 +292,7 @@ static VOID bt_add_device(PUSBD_DEVICE dev)
     g_state = ST_UP;
     InterlockedIncrement(&g_gen);
     rx_submit(g_evt, g_ep_evt, 1);
-    for (i = 0; i < ACL_RX_URBS; i++) rx_submit(g_acl[i], g_ep_acl_in, 0);
+    for (i = 0; i < ACL_RX_URBS; i++) rx_submit(g_acl[i], g_ep_acl_in, 1);
 }
 
 /* Fecha um endpoint por vez; cada conclusao fecha o proximo. */
