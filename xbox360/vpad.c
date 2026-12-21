@@ -424,3 +424,12 @@ int vp_player(int slot)
     if (slot < 0 || slot >= BTPAD_MAX_PADS || !g_bound[slot]) return -1;
     return g_player[slot];
 }
+
+int vp_has_user(int user)
+{
+    int i;
+    if (user < 0 || user >= BTPAD_MAX_PADS) return 0;
+    for (i = 0; i < BTPAD_MAX_PADS; i++)
+        if (g_bound[i] && g_player[i] == user) return 1;
+    return 0;
+}

@@ -313,7 +313,7 @@ static LONG WINAPI notify_task_cb(LPVOID param)
     return 0;
 }
 
-static void send_pad_notify(int connected, const char *mode, int player)
+static void send_notify_text(int player, const char *text)
 {
     static xam_task_sched_fn sched_fn;
     static xam_task_close_fn close_fn;
@@ -339,7 +339,7 @@ static void send_pad_notify(int connected, const char *mode, int player)
             log_line("notify: exports do xam (XNotify/XamTask) indisponiveis\n");
         }
     }
-    if (!g_xnotify_fn || !sched_fn || !close_fn) return;
+    if (!g_xnotify_fn || !sched_fn || !close_fn || !text) return;
 
     for (k = 0; k < (int)(sizeof(g_notify_jobs) / sizeof(g_notify_jobs[0])); k++) {
         if (g_notify_jobs[k].state == 0) { j = &g_notify_jobs[k]; break; }
@@ -349,19 +349,8 @@ static void send_pad_notify(int connected, const char *mode, int player)
         return;
     }
 
-    if (player >= 0 && player < BTPAD_MAX_PADS) {
-        _snprintf(j->label, sizeof(j->label) - 1,
-                  connected ? "Bluetooth (%s) conectado\nJogador %d"
-                            : "Bluetooth (%s) desconectado\nJogador %d",
-                  mode, player + 1);
-        j->user = (DWORD)player;
-    } else {
-        _snprintf(j->label, sizeof(j->label) - 1,
-                  connected ? "Bluetooth (%s) conectado"
-                            : "Bluetooth (%s) desconectado",
-                  mode);
-        j->user = 0xFF;
-    }
+    j->user = (player >= 0 && player < BTPAD_MAX_PADS) ? (DWORD)player : 0xFF;
+    strncpy(j->label, text, sizeof(j->label) - 1);
     j->label[sizeof(j->label) - 1] = 0;
     for (k = 0; j->label[k] && k < (int)(sizeof(j->wmsg) / sizeof(j->wmsg[0])) - 1; k++)
         j->wmsg[k] = (wchar_t)(unsigned char)j->label[k];
@@ -380,6 +369,136 @@ static void send_pad_notify(int connected, const char *mode, int player)
         return;
     }
     if (task) close_fn(task);
+}
+
+static void send_pad_notify(int connected, const char *mode, int player)
+{
+    char msg[96];
+    if (player >= 0 && player < BTPAD_MAX_PADS) {
+        _snprintf(msg, sizeof(msg) - 1,
+                  connected ? "Bluetooth (%s) conectado\nJogador %d"
+                            : "Bluetooth (%s) desconectado\nJogador %d",
+                  mode, player + 1);
+    } else {
+        _snprintf(msg, sizeof(msg) - 1,
+                  connected ? "Bluetooth (%s) conectado"
+                            : "Bluetooth (%s) desconectado",
+                  mode);
+    }
+    msg[sizeof(msg) - 1] = 0;
+    send_notify_text(player, msg);
+}
+
+/* ---------------- pareamento no console ---------------- */
+
+#define PAIR_COMBO_BTN   (BTPAD_LEFT_SHOULDER | BTPAD_RIGHT_SHOULDER | BTPAD_BACK)
+#define PAIR_HOLD_MS     1500
+#define PAIR_POLL_MS     50
+#define PAIR_FIRST_SEC   45
+#define PAIR_NORMAL_SEC  30
+
+static unsigned pad_conn_mask(void)
+{
+    unsigned m = 0;
+    int i;
+    if (!bt_usb_is_up()) return 0;
+    for (i = 0; i < BTPAD_MAX_PADS; i++) {
+        btpad_state_t st;
+        if (btpad_get_state(i, &st)) m |= 1u << i;
+    }
+    return m;
+}
+
+static int pairing_combo_held(int hooked, int vpad)
+{
+    int i;
+    if (bt_usb_is_up()) {
+        for (i = 0; i < BTPAD_MAX_PADS; i++) {
+            btpad_state_t st;
+            if (btpad_get_state(i, &st) &&
+                (st.pad.buttons & PAIR_COMBO_BTN) == PAIR_COMBO_BTN)
+                return 1;
+        }
+    }
+    if (hooked) {
+        for (i = 0; i < BTPAD_MAX_PADS; i++) {
+            btpad_gamepad_t gp;
+            if (vpad && vp_has_user(i)) continue;
+            if (xh_read_real(i, &gp) && (gp.buttons & PAIR_COMBO_BTN) == PAIR_COMBO_BTN)
+                return 1;
+        }
+    }
+    return 0;
+}
+
+static void pairing_tick(int hooked, int vpad, unsigned long gen)
+{
+    static int was_ready, was_pairing, toast_active;
+    static unsigned start_mask;
+    static DWORD last_poll, combo_t0;
+    static int combo_fired;
+    DWORD now = GetTickCount();
+    int up = bt_usb_is_up();
+    int ready = up && btpad_is_ready();
+    int pairing = up && btpad_is_pairing();
+
+    if (!ready) {
+        was_ready = 0;
+        was_pairing = 0;
+        toast_active = 0;
+    } else if (!was_ready) {
+        was_ready = 1;
+        if (g_nkeys == 0 || gen > 1) {
+            uint32_t secs = (g_nkeys == 0) ? PAIR_FIRST_SEC : PAIR_NORMAL_SEC;
+            start_mask = pad_conn_mask();
+            btpad_start_pairing(secs);
+            pairing = btpad_is_pairing();
+            if (pairing) {
+                toast_active = 1;
+                log_line("pareamento automatico (%s, %u s)\n",
+                         g_nkeys == 0 ? "sem chaves salvas" : "dongle reconectado",
+                         (unsigned)secs);
+                send_notify_text(-1, "Bluetooth: procurando controle\nColoque em modo de pareamento");
+            }
+        }
+    }
+
+    if (now - last_poll >= PAIR_POLL_MS) {
+        last_poll = now;
+        if (pairing_combo_held(hooked, vpad)) {
+            if (!combo_t0) combo_t0 = now | 1;
+            if (!combo_fired && now - combo_t0 >= PAIR_HOLD_MS) {
+                combo_fired = 1;
+                if (!ready) {
+                    send_notify_text(-1, "Bluetooth: dongle nao esta pronto");
+                } else if (!pairing) {
+                    start_mask = pad_conn_mask();
+                    btpad_start_pairing(PAIR_NORMAL_SEC);
+                    pairing = btpad_is_pairing();
+                    if (pairing) {
+                        toast_active = 1;
+                        log_line("pareamento iniciado por atalho (LB+RB+Back)\n");
+                        send_notify_text(-1, "Bluetooth: procurando controle\nColoque em modo de pareamento");
+                    }
+                } else {
+                    toast_active = 0;
+                    btpad_stop_pairing();
+                    pairing = 0;
+                    send_notify_text(-1, "Bluetooth: pareamento cancelado");
+                }
+            }
+        } else {
+            combo_t0 = 0;
+            combo_fired = 0;
+        }
+    }
+
+    if (was_pairing && !pairing && toast_active) {
+        if (pad_conn_mask() == start_mask)
+            send_notify_text(-1, "Bluetooth: pareamento encerrado\nNenhum controle encontrado");
+        toast_active = 0;
+    }
+    was_pairing = pairing;
 }
 
 static void notify_tick(int hooked, int vpad)
@@ -550,6 +669,7 @@ static void run(void)
                 xh_assign_tick(log_line);
             }
         }
+        pairing_tick(hooked, vpad, gen);
         notify_tick(hooked, vpad);
         risk_tick();
         g_btpad_diag.heartbeat++;

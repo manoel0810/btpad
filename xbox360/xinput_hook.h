@@ -38,6 +38,8 @@ int  xh_read(int slot, btpad_state_t *out);
 void xh_set_external(unsigned mask);
 /* Jogador (0 a 3) atribuido pelo fallback XamInput ao slot; -1 se sem porta. */
 int  xh_user(int slot);
+/* Le o estado de um controle real (original) na porta `user`. 1 = conectado. */
+int  xh_read_real(int user, btpad_gamepad_t *out);
 /* Torna visivel uma palavra de codigo recem-gravada. */
 void xh_flush_word(void *p);
 

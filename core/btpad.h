@@ -70,6 +70,7 @@ void btpad_tick(void);
 int  btpad_is_ready(void);
 /* Procura controles em modo de pareamento por `seconds` segundos. */
 void btpad_start_pairing(uint32_t seconds);
+void btpad_stop_pairing(void);
 int  btpad_is_pairing(void);
 
 int  btpad_get_state(int slot, btpad_state_t *out);

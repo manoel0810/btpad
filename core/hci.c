@@ -165,6 +165,17 @@ void btpad_start_pairing(uint32_t seconds)
     if (!g_bt.inquiry_active && !g_bt.connecting) start_inquiry();
 }
 
+void btpad_stop_pairing(void)
+{
+    if (!g_bt.pairing && !g_bt.inquiry_active) return;
+    g_bt.pairing = 0;
+    if (g_bt.inquiry_active) {
+        hci_send(OP_INQUIRY_CANCEL, NULL, 0);
+        g_bt.inquiry_active = 0;
+    }
+    LOG("Pareamento: cancelado.\n");
+}
+
 int btpad_is_pairing(void) { return g_bt.pairing; }
 int btpad_is_ready(void) { return g_bt.ready; }
 
@@ -373,10 +384,13 @@ void btpad_on_hci_event(const uint8_t *ev, int len)
         if (plen < 4) break;
         c = conn_by_handle(rd16(p + 1) & 0x0FFF);
         if (c) {
+            int retry = c->outgoing && !c->hid_open;
             fmt_addr(c->bdaddr, s);
             LOG("Desconectado: %s (motivo %02X)\n", s, p[3]);
-            if (c->outgoing && !c->hid_open) g_bt.connecting = 0;
+            if (retry) g_bt.connecting = 0;
             conn_free(c);
+            if (retry && g_bt.pairing && !g_bt.inquiry_active && !g_bt.connecting)
+                start_inquiry();
         }
         break;
 
@@ -423,13 +437,16 @@ void btpad_on_hci_event(const uint8_t *ev, int len)
 
     case EV_LINK_KEY_REQUEST: {
         uint8_t r[22];
+        c = conn_by_addr(p);
         memcpy(r, p, 6);
         fmt_addr(p, s);
-        if (g_bt.plat.key_load(g_bt.plat.ctx, p, r + 6)) {
+        /* Em pareamento de saida (Inquiry), forca troca de chave nova para
+         * nao travar em chave antiga se o controle apagou o pareamento. */
+        if ((!c || !c->outgoing) && g_bt.plat.key_load(g_bt.plat.ctx, p, r + 6)) {
             LOG("Chave pedida para %s: enviada a salva\n", s);
             hci_send(OP_LINK_KEY_REPLY, r, 22);
         } else {
-            LOG("Chave pedida para %s: nao ha chave salva\n", s);
+            LOG("Chave pedida para %s: negociando chave nova\n", s);
             hci_addr_cmd(OP_LINK_KEY_NEG_REPLY, p);
         }
         break;

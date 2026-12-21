@@ -25,5 +25,7 @@ unsigned vp_tick(vp_log_fn log);
 
 /* Jogador (0 a 3) atribuido pelo xam ao slot; -1 se nao vinculado. */
 int      vp_player(int slot);
+/* 1 se o usuario (0 a 3) pertence a algum controle virtual vinculado. */
+int      vp_has_user(int user);
 
 #endif

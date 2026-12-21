@@ -305,6 +305,21 @@ int xh_user(int slot)
     return (u >= 0 && u < BTPAD_MAX_PADS) ? (int)u : -1;
 }
 
+int xh_read_real(int user, btpad_gamepad_t *out)
+{
+    XINPUT_STATE s;
+    if (!g_orig_get || user < 0 || user >= BTPAD_MAX_PADS || !out) return 0;
+    if (g_orig_get((DWORD)user, 0, &s) != ERROR_SUCCESS) return 0;
+    out->buttons       = s.Gamepad.wButtons;
+    out->left_trigger  = s.Gamepad.bLeftTrigger;
+    out->right_trigger = s.Gamepad.bRightTrigger;
+    out->thumb_lx      = s.Gamepad.sThumbLX;
+    out->thumb_ly      = s.Gamepad.sThumbLY;
+    out->thumb_rx      = s.Gamepad.sThumbRX;
+    out->thumb_ry      = s.Gamepad.sThumbRY;
+    return 1;
+}
+
 int xh_take_rumble(int slot, uint8_t *strong, uint8_t *weak)
 {
     LONG v = g_rumble[slot];
