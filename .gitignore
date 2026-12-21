@@ -1,0 +1,7 @@
+# binarios gerados pelo build
+*.exe
+*.o
+# copiada do MSYS2 pelo Makefile
+*.dll
+# chaves de pareamento dos controles (segredo, especifico deste PC)
+linkkeys.bin
