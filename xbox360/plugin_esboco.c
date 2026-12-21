@@ -1,5 +1,5 @@
 /*
- * ESBOCO do plugin de Xbox 360 (fases 2 e 3). NAO COMPILA AINDA.
+ * ESBOCO inicial do plugin de Xbox 360 (historico, nao compila; ver plugin.c).
  *
  * Mostra onde cada peca vai se encaixar. Precisa do XDK, como o
  * UsbdSecPatch (build_plugin.bat: cl.exe + link.exe + imagexex.exe).
@@ -10,7 +10,7 @@
 #include "../core/btpad.h"
 
 /* ------------------------------------------------------------------
- * Fase 2: transporte USB no console.
+ * Transporte USB no console.
  *
  * O nucleo precisa so de 4 coisas do driver USB do kernel (Usbd*):
  *   1. ser avisado quando um dispositivo classe E0/01/01 e conectado;
@@ -34,7 +34,7 @@ static uint32_t tick_ms(void *ctx) { (void)ctx; return GetTickCount(); }
 static void dbg_log(const char *fmt, ...) { /* TODO: DbgPrint + arquivo de log */ }
 
 /* ------------------------------------------------------------------
- * Fase 3: injecao no XInput.
+ * Injecao no XInput.
  *
  * Os jogos leem o controle por XInputGetState -> XamInputGetState
  * (xam.xex). Desviando essa funcao, devolvemos o estado do btpad nas

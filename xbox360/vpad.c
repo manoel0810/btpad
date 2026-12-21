@@ -1,5 +1,5 @@
 /*
- * Fase 4, primeiro experimento (ver vpad.h).
+ * Controle virtual no xam via handle 0x6000000n (ver vpad.h).
  *
  * Lido no 17559 (offline e por leituras XBDM):
  *   - thunks de import do xam (4 palavras: lis r11,H; addi r11,r11,L;
@@ -280,7 +280,7 @@ int vp_install(vp_log_fn log)
 {
     DWORD cb = *(volatile DWORD *)BIND_CB_SLOT;
     if (cb < XAM_LO || cb >= XAM_HI) {
-        log("vpad: callback de vinculo %08lX fora do xam; fase 4 desligada\n", (unsigned long)cb);
+        log("vpad: callback de vinculo %08lX fora do xam; controle virtual desligado\n", (unsigned long)cb);
         return 0;
     }
     g_bind = (bind_fn)cb;
@@ -337,8 +337,11 @@ static void spy_report(vp_log_fn log)
     static LONG prev[NSPY];
     static int lines;
     DWORD now = GetTickCount();
+    DWORD dt;
     int k;
-    if (now - last < 1000) return;
+    if (!last) { last = now; return; }
+    dt = now - last;
+    if (dt < 1000) return;
     last = now;
     for (k = 0; k < (int)NSPY; k++) {
         LONG c = g_cnt[k], n = c - prev[k];
@@ -359,8 +362,15 @@ static void spy_report(vp_log_fn log)
         stopped[k] = 0;
         last_lr[k] = g_lr[k];
         if (lines++ > 400) return;
-        log("vpad: %s x%ld/s (handle nosso; de %08lX; arg %08lX; falhas %ld)\n", g_spy[k].name,
-            n, (unsigned long)g_lr[k], (unsigned long)g_arg[k], g_fail[k]);
+        if (dt >= 1500) {
+            LONG hz = (LONG)(((__int64)n * 1000) / dt);
+            log("vpad: %s x%ld em %lums (~%ld/s; de %08lX; arg %08lX; falhas %ld)\n",
+                g_spy[k].name, n, (unsigned long)dt, hz,
+                (unsigned long)g_lr[k], (unsigned long)g_arg[k], g_fail[k]);
+        } else {
+            log("vpad: %s x%ld/s (handle nosso; de %08lX; arg %08lX; falhas %ld)\n",
+                g_spy[k].name, n, (unsigned long)g_lr[k], (unsigned long)g_arg[k], g_fail[k]);
+        }
         g_fail[k] = 0;
     }
 }

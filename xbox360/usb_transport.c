@@ -1,5 +1,5 @@
 /*
- * Transporte USB do btpad no Xbox 360 (fase 2). Ver usb_transport.h.
+ * Transporte USB do btpad no Xbox 360. Ver usb_transport.h.
  *
  * Segue o padrao dos drivers do proprio kernel (Wgc, armazenamento):
  *   AddDevice:    UsbdAddDeviceComplete(dev, 0), abre os endpoints e deixa

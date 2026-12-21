@@ -236,7 +236,7 @@ VOID     UsbdTitleDriverResetAllUnrecognizedPorts(PVOID Context);
  * usa (obj, ms) e (obj) [?] */
 
 /* ------------------------------------------------------------------ */
-/* Como o btpad vai usar (fase 2):                                     */
+/* Como o btpad usa esta API:                                         */
 /*   Match:      classe E0/01/01 e bInterfaceNumber == 0 (a interface 1 */
 /*               e o SCO isocrono; deixar sem dono).                    */
 /*   AddDevice:  UsbdAddDeviceComplete(dev, 0); abrir o endpoint padrao */

@@ -1,5 +1,5 @@
 /*
- * Fase 3: desvio das funcoes de entrada do xam.xex (ver xinput_hook.h).
+ * Desvio das funcoes de entrada do xam.xex (ver xinput_hook.h).
  *
  * Lido no xam 17559 (xam_unpacked, offline):
  *   0x191 = 0x816F14E8: zera os 16 bytes do XINPUT_STATE, acha o
@@ -137,7 +137,7 @@ static int           g_conn[BTPAD_MAX_PADS];                       /* copia da t
 static volatile LONG g_rumble[BTPAD_MAX_PADS];                     /* forte<<8 | fraca */
 static LONG          g_rumble_seen[BTPAD_MAX_PADS];
 
-static unsigned      g_external;                                   /* slots da fase 4 */
+static unsigned      g_external;                                   /* slots do controle virtual */
 static get_state_fn  g_orig_get;
 static get_caps_fn   g_orig_caps;
 static set_state_fn  g_orig_set;
@@ -238,7 +238,7 @@ int xh_install(xh_log_fn log)
     int n = 0;
     g_orig_get = (get_state_fn)install_one(ORD_GET_STATE, TRAMP(0), (void *)hk_get_state, log);
     if (!g_orig_get) {
-        log("sem o desvio do GetState, a fase 3 fica desligada\n");
+        log("sem o desvio do GetState, o fallback XamInput fica desligado\n");
         return 0;
     }
     n++;
@@ -262,9 +262,9 @@ void xh_assign_tick(xh_log_fn log)
     DWORD u;
     if (!g_orig_get) return;
     for (i = 0; i < BTPAD_MAX_PADS; i++) {
-        if (g_external & (1u << i)) {          /* ligado ao xam pela fase 4 */
+        if (g_external & (1u << i)) {          /* ligado ao xam pelo controle virtual */
             if (g_user[i] >= 0) {
-                log("controle Bluetooth %d: porta %ld da fase 3 liberada (fase 4 assumiu)\n",
+                log("controle Bluetooth %d: porta %ld liberada (controle virtual assumiu)\n",
                     i + 1, g_user[i] + 1);
                 g_user[i] = -1;
             }

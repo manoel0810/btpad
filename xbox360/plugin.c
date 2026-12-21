@@ -1,10 +1,10 @@
 /*
- * btpad: plugin de sistema do Dashlaunch (fases 2 e 3).
+ * btpad: plugin de sistema do Dashlaunch.
  *
- * Roda a pilha Bluetooth do btpad numa thread propria, com o dongle USB
- * ligado pelo transporte (usb_transport.c). Por enquanto so registra no
- * log os controles e os botoes (objetivo da fase 2); a injecao nos jogos
- * e a fase 3.
+ * Roda a pilha Bluetooth do btpad numa thread propria com o dongle USB
+ * ligado pelo transporte do kernel (usb_transport.c), publica o estado
+ * dos controles (xinput_hook.c) e registra controles virtuais no xam
+ * (vpad.c) com suporte a botoes, analogicos, gatilhos e botao Home/Guide.
  *
  * TRAVA DE SEGURANCA (pasta Hdd:\btpad\ no HD interno):
  *   - "disabled" existe        -> o plugin nao faz nada nesta inicializacao.
@@ -84,8 +84,8 @@ typedef struct {
 #define DIAG_INERT    6      /* trava mandou ficar inerte */
 #define DIAG_USB      7      /* driver USB registrado */
 #define DIAG_RESCAN   8      /* dentro do pedido de nova enumeracao */
-#define DIAG_HOOK     9      /* instalando o desvio de entrada (fase 3) */
-#define DIAG_VPAD     10     /* instalando o controle virtual (fase 4) */
+#define DIAG_HOOK     9      /* instalando os desvios de entrada */
+#define DIAG_VPAD     10     /* instalando o controle virtual */
 #define DIAG_NOHDD    90     /* desistiu: HD nao apareceu */
 #define DIAG_EXC      99     /* excecao */
 bt_diag_t g_btpad_diag = { { 'B', 'T', 'P', 'D' }, 0, { 0, 0 }, -1, 0, 0, 0, { 0 } };
@@ -320,8 +320,8 @@ static void run(void)
         log_line("nova enumeracao: %s\n", ok ? "varredura terminou" : "sem resposta em 10 s");
     }
 
-    /* Fase 3: desvio das funcoes de entrada do xam. Ainda dentro do trecho de
-     * risco do inicio. O arquivo "nohook" desliga so esta parte. */
+    /* Desvio das funcoes de entrada do xam (publicacao de estado e fallback).
+     * Ainda dentro do trecho de risco do inicio. "nohook" desliga esta parte. */
     if (file_exists(F_NOHOOK)) {
         log_line("%s existe: desvio de entrada desligado (so o log)\n", F_NOHOOK);
     } else {
@@ -333,11 +333,11 @@ static void run(void)
         log_line("desvio de entrada: %d de 3 funcoes\n", n);
     }
 
-    /* Fase 4 (experimento): controle virtual ligado ao jogador pelo xam.
-     * Precisa da fase 3 (que publica o estado). "novpad" desliga so esta. */
+    /* Controle virtual ligado ao jogador pelo xam (habilita botao Home/Guide).
+     * Depende do xinput_hook (que publica o estado). "novpad" desliga esta camada. */
     if (hooked) {
         if (file_exists(F_NOVPAD)) {
-            log_line("%s existe: controle virtual (fase 4) desligado\n", F_NOVPAD);
+            log_line("%s existe: controle virtual desligado\n", F_NOVPAD);
         } else {
             g_btpad_diag.stage = DIAG_VPAD;
             vpad = vp_install(log_line);
@@ -433,6 +433,10 @@ static int find_root(void)
     return 0;
 }
 
+static DWORD g_init_cpu_prev = 0xFFFFFFFFUL;
+static int   g_init_prio = 0;
+static int   g_init_prio_ok = 0;
+
 static void plugin_main(void)
 {
     DWORD t0 = GetTickCount();
@@ -457,7 +461,8 @@ static void plugin_main(void)
         if (h == INVALID_HANDLE_VALUE) g_btpad_diag.last_error = GetLastError();
         else { CloseHandle(h); g_log_ok = 1; g_btpad_diag.stage = DIAG_LOG; }
     }
-    log_line("btpad iniciado (raiz %s)\n", g_btpad_diag.root);
+    log_line("btpad iniciado (raiz %s; cpu_prev=%lu prio=%d ok=%d)\n",
+             g_btpad_diag.root, (unsigned long)g_init_cpu_prev, g_init_prio, g_init_prio_ok);
 
     if (!guard_check()) { g_btpad_diag.stage = DIAG_INERT; return; }
     g_btpad_diag.stage = DIAG_GUARD;
@@ -487,6 +492,12 @@ static DWORD WINAPI plugin_thread(LPVOID param)
     return 0;
 }
 
+/* ExCreateThread: bit 0 = suspensa (CREATE_SUSPENDED=0x4 do winbase nao vale aqui),
+ * bit 1 = processo de sistema, bits [31:24] = mascara de CPU (1 << 5 -> CPU 5). */
+#define BT_EX_SUSPENDED 0x00000001u
+#define BT_EX_SYSTEM    0x00000002u
+#define BT_EX_CPU5      (1u << (24 + 5))
+
 BOOL APIENTRY DllMain(HANDLE hInst, DWORD reason, LPVOID reserved)
 {
     (void)hInst; (void)reserved;
@@ -496,8 +507,11 @@ BOOL APIENTRY DllMain(HANDLE hInst, DWORD reason, LPVOID reserved)
         HANDLE h = NULL;
         DWORD tid = 0;
         ExCreateThread(&h, 0, &tid, (VOID *)XapiThreadStartup, plugin_thread, NULL,
-                       0x2 | CREATE_SUSPENDED);   /* 0x2: thread de sistema, como nos plugins conhecidos [?] */
+                       BT_EX_SYSTEM | BT_EX_SUSPENDED | BT_EX_CPU5);
         if (h) {
+            g_init_cpu_prev = XSetThreadProcessor(h, 5);
+            g_init_prio_ok = SetThreadPriority(h, THREAD_PRIORITY_HIGHEST) ? 1 : 0;
+            g_init_prio = GetThreadPriority(h);
             ResumeThread(h);
             CloseHandle(h);
         }

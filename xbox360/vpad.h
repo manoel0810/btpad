@@ -1,5 +1,5 @@
 /*
- * Fase 4 (primeiro experimento): controle virtual ligado a um jogador.
+ * Controle virtual ligado a um jogador no Xbox 360.
  *
  * Cada controle Bluetooth ganha um handle proprio 0x6000000n (nibble 6, que
  * o kernel recusa de forma limpa em todo XInputd*). O btpad liga esse handle

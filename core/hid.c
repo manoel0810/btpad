@@ -8,7 +8,7 @@
 #define HIDP_DATA_OUTPUT  0xA2
 
 /* Modelos conhecidos pelo VID/PID do SDP Device ID. drv NULL = ainda sem
- * driver proprio (fase 1b); por enquanto cai no DS4. */
+ * driver proprio; por enquanto cai no DS4. */
 static const struct {
     uint16_t vid, pid;
     const char *name;

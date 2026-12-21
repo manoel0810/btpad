@@ -1,5 +1,5 @@
 /*
- * Fase 3: entrega o estado dos controles Bluetooth aos jogos e a dashboard,
+ * Entrega o estado dos controles Bluetooth aos jogos e a dashboard,
  * desviando tres funcoes de entrada do xam.xex:
  *   0x191 XamInputGetState(user, flags, XINPUT_STATE*)
  *   0x190 XamInputGetCapabilities(user, flags, XINPUT_CAPABILITIES*)
@@ -31,10 +31,10 @@ void xh_assign_tick(xh_log_fn log);
  * mudou desde a ultima chamada. */
 int  xh_take_rumble(int slot, uint8_t *strong, uint8_t *weak);
 
-/* Fase 4: le o estado publicado (qualquer thread). 1 = conectado. */
+/* Le o estado publicado (qualquer thread). 1 = conectado. */
 int  xh_read(int slot, btpad_state_t *out);
-/* Fase 4: slots ligados ao xam pelo controle virtual (bit n = slot n) nao
- * recebem porta pela fase 3. */
+/* Slots ligados ao xam pelo controle virtual (bit n = slot n) nao
+ * recebem porta direta pelo fallback XamInput. */
 void xh_set_external(unsigned mask);
 /* Torna visivel uma palavra de codigo recem-gravada. */
 void xh_flush_word(void *p);

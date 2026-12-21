@@ -1,5 +1,5 @@
 /*
- * Fase 1: roda a pilha btpad no PC usando o dongle via libusb.
+ * Versao PC: roda a pilha btpad no computador usando o dongle via libusb.
  *
  * Teclas:  p = parear novo controle (30 s)   q = sair
  * O rumble segue os gatilhos (L2 = motor forte, R2 = motor fraco), para
